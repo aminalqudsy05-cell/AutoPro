@@ -10,6 +10,17 @@ namespace AutoPro.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.Sql("""
+                IF EXISTS (
+                    SELECT [VehicleId]
+                    FROM [Purchases]
+                    WHERE [Status] = 2
+                    GROUP BY [VehicleId]
+                    HAVING COUNT(*) > 1
+                )
+                    THROW 51000, 'AUTO PRO: duplicate received purchases exist for a vehicle. Reconcile these records before applying this migration.', 1;
+                """);
+
             migrationBuilder.DropIndex(
                 name: "IX_Purchases_VehicleId",
                 table: "Purchases");
