@@ -139,6 +139,7 @@ public sealed class AutoProDbContext(DbContextOptions<AutoProDbContext> options)
         {
             entity.ToTable("VehicleReturns"); entity.HasKey(x => x.Id);
             entity.Property(x => x.RefundAmount).HasPrecision(18, 2);
+            entity.Property(x => x.RetainedAmount).HasPrecision(18, 2);
             entity.Property(x => x.Reason).HasMaxLength(2000).IsRequired();
             entity.Property(x => x.ResolutionNotes).HasMaxLength(1000);
             entity.HasIndex(x => x.SaleId).IsUnique();
