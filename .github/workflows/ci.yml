@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ main, phase-2-vehicle-inventory, phase-3-sales-purchases, phase-4-reservations-contracts-returns, phase-5-accounting-ledger, phase-6-automated-accounting, phase-7-reports-printing ]
 
+concurrency:
+  group: autopro-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     runs-on: windows-latest
