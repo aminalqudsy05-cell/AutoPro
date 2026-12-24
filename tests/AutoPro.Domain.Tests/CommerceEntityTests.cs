@@ -43,6 +43,15 @@ public sealed class CommerceEntityTests
     }
 
     [Fact]
+    public void ReceivingPurchase_UpdatesVehicleAcquisitionCost()
+    {
+        var vehicle = new AutoPro.Domain.Inventory.Vehicle("Toyota", "Camry", DateTime.UtcNow.Year,
+            AutoPro.Domain.Inventory.VehicleCondition.Used, 1000m, 1500m);
+        vehicle.RecordPurchasePrice(1200m);
+        Assert.Equal(1200m, vehicle.PurchasePrice);
+    }
+
+    [Fact]
     public void Customer_RequiresName()
     {
         Assert.Throws<ArgumentException>(() => new Customer(" "));
