@@ -50,6 +50,16 @@ jobs:
             }
             throw "EF Core migration generation failed."
           }
+
+          $generatedMigration = Get-ChildItem -Path $migrationPath -Filter "*_$migrationName.cs" | Select-Object -First 1
+          if ($null -eq $generatedMigration) { throw "Generated migration source file was not found." }
+          $generatedContent = Get-Content -Raw $generatedMigration.FullName
+          if ($generatedContent -notmatch "migrationBuilder\.\w+") {
+            Write-Host "Generated migration contains no schema operations; removing it."
+            dotnet ef migrations remove --force --project src/AutoPro.Infrastructure/AutoPro.Infrastructure.csproj --startup-project src/AutoPro.Api/AutoPro.Api.csproj
+            if ($LASTEXITCODE -ne 0) { throw "Unable to remove empty EF Core migration." }
+            exit 0
+          }
       - name: Commit generated migration
         shell: pwsh
         run: |
