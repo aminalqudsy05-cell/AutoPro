@@ -39,6 +39,18 @@ jobs:
         run: |
           $migrationPath = "src/AutoPro.Infrastructure/Persistence/Migrations"
           New-Item -ItemType Directory -Force -Path $migrationPath | Out-Null
+          $pendingOutput = & dotnet ef migrations has-pending-model-changes --project src/AutoPro.Infrastructure/AutoPro.Infrastructure.csproj --startup-project src/AutoPro.Api/AutoPro.Api.csproj 2>&1
+          $pendingExitCode = $LASTEXITCODE
+          $pendingText = $pendingOutput | Out-String
+          $pendingOutput | ForEach-Object { Write-Host $_ }
+          if ($pendingText -match "No changes have been made to the model since the last migration") {
+            Write-Host "No schema changes detected."
+            exit 0
+          }
+          if ($pendingExitCode -ne 0 -and $pendingText -notmatch "Changes have been made to the model since the last migration") {
+            throw "Unable to determine whether an EF Core migration is required."
+          }
+
           $migrationName = "AutoProSchemaUpdate_$(Get-Date -Format yyyyMMddHHmmss)"
           $output = & dotnet ef migrations add $migrationName --project src/AutoPro.Infrastructure/AutoPro.Infrastructure.csproj --startup-project src/AutoPro.Api/AutoPro.Api.csproj --output-dir Persistence/Migrations 2>&1
           $exitCode = $LASTEXITCODE
