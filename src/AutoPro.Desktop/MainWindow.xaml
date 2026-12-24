@@ -81,6 +81,9 @@
                             <Button Content="المبيعات والمشتريات" Width="160" Height="38"
                                     Margin="10,0,0,0" Background="{StaticResource BrandBrush}"
                                     Foreground="White" BorderThickness="0" Click="CommerceButton_Click"/>
+                            <Button Content="الحجوزات والعقود" Width="145" Height="38"
+                                    Margin="10,0,0,0" Background="{StaticResource BrandBrush}"
+                                    Foreground="White" BorderThickness="0" Click="LifecycleButton_Click"/>
                         </StackPanel>
                     </Grid>
                     <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,12">
