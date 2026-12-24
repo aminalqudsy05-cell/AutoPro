@@ -60,7 +60,9 @@ public sealed class Purchase
         if (supplierId == Guid.Empty || vehicleId == Guid.Empty) throw new ArgumentException("Supplier and vehicle are required.");
         if (amount <= 0) throw new ArgumentOutOfRangeException(nameof(amount));
         if (reference?.Length > 100) throw new ArgumentException("Reference is too long.", nameof(reference));
-        Id = Guid.NewGuid(); SupplierId = supplierId; VehicleId = vehicleId; Amount = decimal.Round(amount, 2);
+        var normalizedAmount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
+        if (normalizedAmount <= 0) throw new ArgumentOutOfRangeException(nameof(amount), "Purchase amount must be at least 0.01.");
+        Id = Guid.NewGuid(); SupplierId = supplierId; VehicleId = vehicleId; Amount = normalizedAmount;
         Reference = string.IsNullOrWhiteSpace(reference) ? null : reference.Trim(); Status = PurchaseStatus.Draft; CreatedAtUtc = DateTime.UtcNow;
     }
     public void MarkReceived()
@@ -92,7 +94,9 @@ public sealed class Sale
         if (customerId == Guid.Empty) throw new ArgumentException("Customer ID is invalid.", nameof(customerId));
         if (amount <= 0) throw new ArgumentOutOfRangeException(nameof(amount));
         if (notes?.Length > 1000) throw new ArgumentException("Notes are too long.", nameof(notes));
-        Id = Guid.NewGuid(); VehicleId = vehicleId; CustomerId = customerId; Amount = decimal.Round(amount, 2);
+        var normalizedAmount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
+        if (normalizedAmount <= 0) throw new ArgumentOutOfRangeException(nameof(amount), "Sale amount must be at least 0.01.");
+        Id = Guid.NewGuid(); VehicleId = vehicleId; CustomerId = customerId; Amount = normalizedAmount;
         Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim(); Status = SaleStatus.Draft; CreatedAtUtc = DateTime.UtcNow;
     }
     public void Confirm()
@@ -122,24 +126,31 @@ public sealed class Invoice
         if (saleId == Guid.Empty) throw new ArgumentException("Sale is required.", nameof(saleId));
         if (totalAmount <= 0) throw new ArgumentOutOfRangeException(nameof(totalAmount));
         if (string.IsNullOrWhiteSpace(number) || number.Length > 40) throw new ArgumentException("Invoice number is invalid.", nameof(number));
-        Id = Guid.NewGuid(); SaleId = saleId; TotalAmount = decimal.Round(totalAmount, 2); Number = number;
+        var normalizedAmount = decimal.Round(totalAmount, 2, MidpointRounding.AwayFromZero);
+        if (normalizedAmount <= 0) throw new ArgumentOutOfRangeException(nameof(totalAmount), "Invoice total must be at least 0.01.");
+        Id = Guid.NewGuid(); SaleId = saleId; TotalAmount = normalizedAmount; Number = number;
         PaidAmount = 0; Status = InvoiceStatus.Issued; IssuedAtUtc = DateTime.UtcNow;
     }
     public void RegisterPayment(decimal amount)
     {
-        if (amount <= 0) throw new ArgumentOutOfRangeException(nameof(amount));
-        if (amount > TotalAmount - PaidAmount) throw new InvalidOperationException("Payment exceeds the invoice balance.");
-        PaidAmount = decimal.Round(PaidAmount + amount, 2);
+        if (Status == InvoiceStatus.Refunded)
+            throw new InvalidOperationException("A refunded invoice cannot accept further payments.");
+        var normalizedAmount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
+        if (normalizedAmount <= 0) throw new ArgumentOutOfRangeException(nameof(amount), "Payment must be at least 0.01.");
+        if (normalizedAmount > TotalAmount - PaidAmount) throw new InvalidOperationException("Payment exceeds the invoice balance.");
+        PaidAmount = decimal.Round(PaidAmount + normalizedAmount, 2, MidpointRounding.AwayFromZero);
         Status = PaidAmount == TotalAmount ? InvoiceStatus.Paid : InvoiceStatus.PartiallyPaid;
     }
 
     public decimal VoidForReturn(decimal refundAmount)
     {
-        if (refundAmount <= 0) throw new ArgumentOutOfRangeException(nameof(refundAmount));
-        if (refundAmount > PaidAmount) throw new InvalidOperationException("Refund exceeds the amount collected.");
-        var retainedAmount = decimal.Round(PaidAmount - refundAmount, 2);
-        TotalAmount = 0;
-        PaidAmount = 0;
+        if (Status == InvoiceStatus.Refunded)
+            throw new InvalidOperationException("Invoice has already been refunded.");
+        var normalizedRefund = decimal.Round(refundAmount, 2, MidpointRounding.AwayFromZero);
+        if (normalizedRefund <= 0) throw new ArgumentOutOfRangeException(nameof(refundAmount));
+        if (normalizedRefund > PaidAmount) throw new InvalidOperationException("Refund exceeds the amount collected.");
+        var retainedAmount = decimal.Round(PaidAmount - normalizedRefund, 2, MidpointRounding.AwayFromZero);
+        // Preserve original invoice and collection values for the audit trail.
         Status = InvoiceStatus.Refunded;
         return retainedAmount;
     }
@@ -160,7 +171,9 @@ public sealed class Payment
         if (amount <= 0) throw new ArgumentOutOfRangeException(nameof(amount));
         if (string.IsNullOrWhiteSpace(method) || method.Trim().Length > 40) throw new ArgumentException("Payment method is required.", nameof(method));
         if (reference?.Length > 100) throw new ArgumentException("Payment reference is too long.", nameof(reference));
-        Id = Guid.NewGuid(); InvoiceId = invoiceId; Amount = decimal.Round(amount, 2); Method = method.Trim();
+        var normalizedAmount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
+        if (normalizedAmount <= 0) throw new ArgumentOutOfRangeException(nameof(amount), "Payment amount must be at least 0.01.");
+        Id = Guid.NewGuid(); InvoiceId = invoiceId; Amount = normalizedAmount; Method = method.Trim();
         Reference = string.IsNullOrWhiteSpace(reference) ? null : reference.Trim(); PaidAtUtc = DateTime.UtcNow;
     }
 }

@@ -71,6 +71,8 @@ public sealed class Vehicle
     {
         if (string.IsNullOrWhiteSpace(make)) throw new ArgumentException("Vehicle make is required.", nameof(make));
         if (string.IsNullOrWhiteSpace(model)) throw new ArgumentException("Vehicle model is required.", nameof(model));
+        if (make.Trim().Length > 100) throw new ArgumentException("Vehicle make cannot exceed 100 characters.", nameof(make));
+        if (model.Trim().Length > 100) throw new ArgumentException("Vehicle model cannot exceed 100 characters.", nameof(model));
         if (modelYear < 1886 || modelYear > DateTime.UtcNow.Year + 1)
             throw new ArgumentOutOfRangeException(nameof(modelYear), "Model year is outside the supported range.");
         if (!Enum.IsDefined(condition)) throw new ArgumentOutOfRangeException(nameof(condition));
@@ -83,12 +85,19 @@ public sealed class Vehicle
         if (color?.Length > 60) throw new ArgumentException("Color cannot exceed 60 characters.", nameof(color));
         if (notes?.Length > 2000) throw new ArgumentException("Notes cannot exceed 2000 characters.", nameof(notes));
 
+        var normalizedPurchasePrice = decimal.Round(purchasePrice, 2, MidpointRounding.AwayFromZero);
+        var normalizedAskingPrice = decimal.Round(askingPrice, 2, MidpointRounding.AwayFromZero);
+        if (purchasePrice > 0 && normalizedPurchasePrice <= 0)
+            throw new ArgumentOutOfRangeException(nameof(purchasePrice), "Purchase price must be at least 0.01.");
+        if (askingPrice > 0 && normalizedAskingPrice <= 0)
+            throw new ArgumentOutOfRangeException(nameof(askingPrice), "Asking price must be at least 0.01.");
+
         Make = make.Trim();
         Model = model.Trim();
         ModelYear = modelYear;
         Condition = condition;
-        PurchasePrice = decimal.Round(purchasePrice, 2);
-        AskingPrice = decimal.Round(askingPrice, 2);
+        PurchasePrice = normalizedPurchasePrice;
+        AskingPrice = normalizedAskingPrice;
         Vin = normalizedVin;
         PlateNumber = string.IsNullOrWhiteSpace(plateNumber) ? null : plateNumber.Trim();
         Color = string.IsNullOrWhiteSpace(color) ? null : color.Trim();
@@ -99,15 +108,29 @@ public sealed class Vehicle
 
     public void RecordPurchasePrice(decimal purchasePrice)
     {
-        if (purchasePrice <= 0) throw new ArgumentOutOfRangeException(nameof(purchasePrice));
+        var normalizedPrice = decimal.Round(purchasePrice, 2, MidpointRounding.AwayFromZero);
+        if (normalizedPrice <= 0) throw new ArgumentOutOfRangeException(nameof(purchasePrice), "Purchase price must be at least 0.01.");
         if (Status != VehicleStatus.Available) throw new InvalidOperationException("Only available vehicles can have a new purchase recorded.");
-        PurchasePrice = decimal.Round(purchasePrice, 2);
+        PurchasePrice = normalizedPrice;
         UpdatedAtUtc = DateTime.UtcNow;
     }
 
     public void ChangeStatus(VehicleStatus status)
     {
         if (!Enum.IsDefined(status)) throw new ArgumentOutOfRangeException(nameof(status));
+        if (Status == status) return;
+
+        var allowed = Status switch
+        {
+            VehicleStatus.Available => status is VehicleStatus.Reserved or VehicleStatus.Sold or VehicleStatus.Maintenance,
+            VehicleStatus.Reserved => status is VehicleStatus.Available or VehicleStatus.Sold or VehicleStatus.Maintenance,
+            VehicleStatus.Sold => status == VehicleStatus.Maintenance,
+            VehicleStatus.Maintenance => status == VehicleStatus.Available,
+            _ => false
+        };
+        if (!allowed)
+            throw new InvalidOperationException($"Vehicle status transition from '{Status}' to '{status}' is not allowed.");
+
         Status = status;
         UpdatedAtUtc = DateTime.UtcNow;
     }

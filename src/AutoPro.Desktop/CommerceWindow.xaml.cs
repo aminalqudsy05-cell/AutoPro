@@ -200,7 +200,15 @@ public partial class CommerceWindow : Window
     private static string? EmptyToNull(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static string PurchaseStatusText(int status) => status switch { 1 => "مسودة", 2 => "مستلمة", 3 => "ملغاة", _ => "غير معروفة" };
     private static string SaleStatusText(int status) => status switch { 1 => "مسودة", 2 => "مؤكدة", 3 => "ملغاة", _ => "غير معروفة" };
-    private static string InvoiceStatusText(int status) => status switch { 1 => "مستحقة", 2 => "مدفوعة جزئياً", 3 => "مدفوعة", _ => "غير معروفة" };
+    private static string InvoiceStatusText(int status) => status switch
+    {
+        1 => "مستحقة",
+        2 => "مدفوعة جزئياً",
+        3 => "مدفوعة",
+        4 => "مرتجعة جزئياً",
+        5 => "مرتجعة",
+        _ => "غير معروفة"
+    };
 
     private sealed record ContactRequest(string Name, string? Phone, string? Email, string? Address);
     private sealed record PurchaseRequest(Guid SupplierId, Guid VehicleId, decimal Amount, string? Reference);

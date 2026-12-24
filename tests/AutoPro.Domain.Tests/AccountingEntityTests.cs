@@ -59,6 +59,20 @@ public sealed class AccountingEntityTests
     }
 
     [Fact]
+    public void InstallmentPlan_RejectsPlansThatWouldCreateZeroValueInstallments()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            new InstallmentPlan(Guid.NewGuid(), 0.02m, 3, DateTime.UtcNow.AddDays(30)));
+    }
+
+    [Fact]
+    public void JournalEntry_RejectsLinesThatRoundToZero()
+    {
+        var entry = new JournalEntry("JE-SUBCENT", "Sub-cent amount", DateTime.UtcNow);
+        Assert.Throws<ArgumentException>(() => entry.AddLine(Guid.NewGuid(), 0.004m, 0m));
+    }
+
+    [Fact]
     public void Cashbox_RequiresAssetAccountIdentifier()
     {
         Assert.Throws<ArgumentException>(() => new Cashbox("Main", Guid.Empty));

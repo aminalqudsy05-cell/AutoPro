@@ -2,9 +2,13 @@ name: AUTO PRO - Build and Test
 
 on:
   push:
-    branches: [ main, phase-1-foundation, phase-2-vehicle-inventory, phase-3-sales-purchases, phase-4-reservations-contracts-returns, phase-5-accounting-ledger, phase-6-automated-accounting, phase-7-reports-printing ]
+    branches: [ main, phase-1-foundation, phase-2-vehicle-inventory, phase-3-sales-purchases, phase-4-reservations-contracts-returns, phase-5-accounting-ledger, phase-6-automated-accounting, phase-7-reports-printing, full-project-quality-audit ]
   pull_request:
-    branches: [ main, phase-2-vehicle-inventory, phase-3-sales-purchases, phase-4-reservations-contracts-returns, phase-5-accounting-ledger, phase-6-automated-accounting ]
+    branches: [ main, phase-2-vehicle-inventory, phase-3-sales-purchases, phase-4-reservations-contracts-returns, phase-5-accounting-ledger, phase-6-automated-accounting, phase-7-reports-printing ]
+
+concurrency:
+  group: autopro-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-test:
@@ -18,6 +22,8 @@ jobs:
           dotnet-version: 10.0.x
       - name: Restore
         run: dotnet restore ./AutoPro.sln
+      - name: Audit NuGet dependencies
+        run: dotnet list ./AutoPro.sln package --vulnerable --include-transitive
       - name: Build
         run: dotnet build ./AutoPro.sln --configuration Release --no-restore
       - name: Test

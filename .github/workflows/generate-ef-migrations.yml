@@ -2,7 +2,7 @@ name: Generate EF Core migrations
 
 on:
   push:
-    branches: [ phase-2-vehicle-inventory, phase-5-accounting-ledger, phase-6-automated-accounting ]
+    branches: [ phase-2-vehicle-inventory, phase-5-accounting-ledger, phase-6-automated-accounting, phase-7-reports-printing, full-project-quality-audit ]
     paths:
       - 'src/AutoPro.Domain/**'
       - 'src/AutoPro.Infrastructure/**'

@@ -8,6 +8,7 @@ using AutoPro.Domain.Common;
 using AutoPro.Domain.Commerce;
 using AutoPro.Domain.Accounting;
 using System.Data;
+using System.Threading.RateLimiting;
 using AutoPro.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
@@ -33,6 +34,20 @@ if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks();
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("auth", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+});
 builder.Services.AddDbContext<AutoProDbContext>(options => options.UseSqlServer(connectionString));
 
 builder.Services
@@ -72,6 +87,7 @@ builder.Services
     });
 builder.Services.AddAuthorization(options =>
 {
+    options.AddPolicy("ManagementRead", policy => policy.RequireRole("Admin", "Manager"));
     options.AddPolicy("InventoryWrite", policy => policy.RequireRole("Admin", "Manager"));
 });
 
@@ -101,6 +117,7 @@ await using (var startupScope = app.Services.CreateAsyncScope())
         new LedgerAccount("1100", "العملاء / الذمم المدينة", LedgerAccountType.Asset),
         new LedgerAccount("1200", "مخزون السيارات", LedgerAccountType.Asset),
         new LedgerAccount("2000", "الموردون / الذمم الدائنة", LedgerAccountType.Liability),
+        new LedgerAccount("2100", "عربون العملاء / التزامات الحجوزات", LedgerAccountType.Liability),
         new LedgerAccount("3000", "رأس المال", LedgerAccountType.Equity),
         new LedgerAccount("4000", "إيرادات المبيعات", LedgerAccountType.Revenue),
         new LedgerAccount("4100", "إيرادات المبالغ المحتفظ بها من المرتجعات", LedgerAccountType.Revenue),
@@ -156,7 +173,11 @@ await using (var startupScope = app.Services.CreateAsyncScope())
 }
 
 app.UseExceptionHandler();
+if (!app.Environment.IsDevelopment())
+    app.UseHsts();
 app.UseHttpsRedirection();
+app.UseRouting();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -238,7 +259,8 @@ auth.MapPost("/register", async (
         role = defaultRole
     });
 })
-.AllowAnonymous();
+.AllowAnonymous()
+.RequireRateLimiting("auth");
 
 auth.MapPost("/login", async (
     LoginRequest request,
@@ -282,7 +304,8 @@ auth.MapPost("/login", async (
         user = new { user.Id, user.Email, user.DisplayName, roles }
     });
 })
-.AllowAnonymous();
+.AllowAnonymous()
+.RequireRateLimiting("auth");
 
 app.MapGet("/api/account/me", (ClaimsPrincipal principal) =>
     Results.Ok(new
@@ -301,6 +324,7 @@ var vehicles = app.MapGroup("/api/vehicles").WithTags("Vehicle inventory").Requi
 
 vehicles.MapGet("/", async (
     AutoProDbContext db,
+    ClaimsPrincipal principal,
     string? search,
     VehicleStatus? status,
     int page = 1,
@@ -320,11 +344,12 @@ vehicles.MapGet("/", async (
     if (status.HasValue) query = query.Where(x => x.Status == status.Value);
 
     var totalCount = await query.CountAsync(cancellationToken);
+    var canViewCost = principal.IsInRole("Admin") || principal.IsInRole("Manager");
     var items = await query.OrderByDescending(x => x.CreatedAtUtc)
         .Skip((page - 1) * pageSize).Take(pageSize)
         .Select(x => new VehicleResponse(x.Id, x.Make, x.Model, x.ModelYear, x.Vin,
             x.PlateNumber, x.Color, x.MileageKm, x.Condition, x.Status,
-            x.PurchasePrice, x.AskingPrice, x.Notes, x.CreatedAtUtc, x.UpdatedAtUtc))
+            canViewCost ? x.PurchasePrice : null, x.AskingPrice, x.Notes, x.CreatedAtUtc, x.UpdatedAtUtc))
         .ToListAsync(cancellationToken);
     return Results.Ok(new { items, page, pageSize, totalCount });
 });
@@ -333,7 +358,7 @@ vehicles.MapGet("/{id:guid}", async (Guid id, AutoProDbContext db, CancellationT
 {
     var x = await db.Vehicles.AsNoTracking().FirstOrDefaultAsync(v => v.Id == id, cancellationToken);
     return x is null ? Results.NotFound() : Results.Ok(ToVehicleResponse(x));
-});
+}).RequireAuthorization("InventoryWrite");
 
 vehicles.MapPost("/", async (
     VehicleWriteRequest request,
@@ -354,6 +379,10 @@ vehicles.MapPost("/", async (
             request.PurchasePrice, request.AskingPrice, vin, request.PlateNumber,
             request.Color, request.MileageKm, request.Notes);
         db.Vehicles.Add(vehicle);
+        if (vehicle.PurchasePrice > 0)
+            await PostAutomaticJournalAsync(db, $"OI-{vehicle.Id:N}", $"إثبات رصيد مخزون افتتاحي للسيارة {vehicle.Make} {vehicle.Model}",
+                cancellationToken, ("1200", vehicle.PurchasePrice, 0m, "إثبات تكلفة مخزون افتتاحي"),
+                ("3000", 0m, vehicle.PurchasePrice, "مقابل رصيد افتتاحي لحقوق الملكية"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown",
             "Create", "Vehicle", vehicle.Id.ToString(), $"VIN: {vehicle.Vin ?? "N/A"}"));
         await db.SaveChangesAsync(cancellationToken);
@@ -381,6 +410,8 @@ vehicles.MapPut("/{id:guid}", async (
     var vin = string.IsNullOrWhiteSpace(request.Vin) ? null : request.Vin.Trim().ToUpperInvariant();
     if (vin is not null && await db.Vehicles.AnyAsync(x => x.Id != id && x.Vin == vin, cancellationToken))
         return Results.Conflict(new { message = "رقم الهيكل مسجل لسيارة أخرى." });
+    if (request.PurchasePrice != vehicle.PurchasePrice)
+        return Results.Conflict(new { message = "تكلفة الاقتناء لا تُعدّل من شاشة بيانات السيارة حتى لا تختل القيود؛ سجّلها عند الإنشاء أو عبر استلام المشتريات." });
 
     try
     {
@@ -411,6 +442,30 @@ vehicles.MapPatch("/{id:guid}/status", async (
 {
     var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
     if (vehicle is null) return Results.NotFound();
+    if (request.Status is VehicleStatus.Reserved or VehicleStatus.Sold)
+        return Results.Conflict(new { message = "لا يمكن تعيين حالة محجوز أو مباعة يدوياً؛ استخدم عملية الحجز أو البيع." });
+
+    var hasActiveReservation = await db.VehicleReservations.AnyAsync(x =>
+        x.VehicleId == id &&
+        (x.Status == ReservationStatus.Pending || x.Status == ReservationStatus.Confirmed) &&
+        x.ExpiresAtUtc > DateTime.UtcNow, cancellationToken);
+    if (hasActiveReservation)
+        return Results.Conflict(new { message = "السيارة مرتبطة بحجز نشط؛ استخدم إجراءات الحجز أولاً." });
+
+    var latestConfirmedSaleId = await db.Sales
+        .Where(x => x.VehicleId == id && x.Status == SaleStatus.Confirmed)
+        .OrderByDescending(x => x.ConfirmedAtUtc)
+        .Select(x => (Guid?)x.Id)
+        .FirstOrDefaultAsync(cancellationToken);
+    if (latestConfirmedSaleId.HasValue)
+    {
+        var hasApprovedReturn = await db.VehicleReturns.AnyAsync(x =>
+            x.SaleId == latestConfirmedSaleId.Value && x.Status == VehicleReturnStatus.Approved,
+            cancellationToken);
+        if (!hasApprovedReturn || request.Status != VehicleStatus.Available)
+            return Results.Conflict(new { message = "السيارة المباعة لا تُعاد إلى المخزون إلا بعد اعتماد إرجاع البيع، ثم إنهاء فحص الصيانة." });
+    }
+
     try
     {
         vehicle.ChangeStatus(request.Status);
@@ -422,6 +477,10 @@ vehicles.MapPatch("/{id:guid}/status", async (
     catch (ArgumentOutOfRangeException)
     {
         return Results.BadRequest(new { message = "حالة السيارة غير صحيحة." });
+    }
+    catch (InvalidOperationException ex)
+    {
+        return Results.Conflict(new { message = ex.Message });
     }
 }).RequireAuthorization("InventoryWrite");
 
@@ -481,7 +540,13 @@ vehicles.MapPost("/{id:guid}/images", async (
 
     await using var input = file.OpenReadStream();
     var header = new byte[12];
-    var headerLength = await input.ReadAsync(header.AsMemory(0, header.Length), cancellationToken);
+    var headerLength = 0;
+    while (headerLength < header.Length)
+    {
+        var read = await input.ReadAsync(header.AsMemory(headerLength), cancellationToken);
+        if (read == 0) break;
+        headerLength += read;
+    }
     if (!IsSupportedImageSignature(header, headerLength, file.ContentType))
         return Results.BadRequest(new { message = "محتوى الملف لا يطابق نوع الصورة المعلن." });
 
@@ -536,7 +601,7 @@ vehicles.MapDelete("/{id:guid}/images/{imageId:guid}", async (
 })
 .RequireAuthorization("InventoryWrite");
 
-var commerce = app.MapGroup("/api").WithTags("Sales and purchasing").RequireAuthorization();
+var commerce = app.MapGroup("/api").WithTags("Sales and purchasing").RequireAuthorization("ManagementRead");
 
 commerce.MapGet("/customers", async (AutoProDbContext db, CancellationToken ct) =>
     Results.Ok(await db.Customers.AsNoTracking().OrderBy(x => x.Name)
@@ -576,9 +641,14 @@ commerce.MapGet("/purchases", async (AutoProDbContext db, CancellationToken ct) 
 
 commerce.MapPost("/purchases", async (PurchaseWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
 {
-    if (!await db.Suppliers.AnyAsync(x => x.Id == request.SupplierId, ct) ||
-        !await db.Vehicles.AnyAsync(x => x.Id == request.VehicleId, ct))
-        return Results.ValidationProblem(new Dictionary<string, string[]> { ["purchase"] = ["المورد أو السيارة غير موجودة."] });
+    if (!await db.Suppliers.AnyAsync(x => x.Id == request.SupplierId, ct))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["supplier"] = ["المورد غير موجود."] });
+    var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == request.VehicleId, ct);
+    if (vehicle is null)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["vehicle"] = ["السيارة غير موجودة."] });
+    if (vehicle.Status != VehicleStatus.Available || vehicle.PurchasePrice > 0 ||
+        await db.Purchases.AnyAsync(x => x.VehicleId == request.VehicleId && x.Status == PurchaseStatus.Received, ct))
+        return Results.Conflict(new { message = "لا يمكن إنشاء شراء لسيارة غير متاحة أو لها تكلفة اقتناء مسجلة مسبقاً؛ أنشئ السيارة بتكلفة صفر ثم سجّل شراء المورد." });
     try
     {
         var purchase = new Purchase(request.SupplierId, request.VehicleId, request.Amount, request.Reference);
@@ -592,10 +662,13 @@ commerce.MapPost("/purchases", async (PurchaseWriteRequest request, AutoProDbCon
 
 commerce.MapPost("/purchases/{id:guid}/receive", async (Guid id, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
 {
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
     var purchase = await db.Purchases.FirstOrDefaultAsync(x => x.Id == id, ct);
     if (purchase is null) return Results.NotFound();
     var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == purchase.VehicleId, ct);
     if (vehicle is null) return Results.Conflict(new { message = "السيارة المرتبطة بالمشتريات غير موجودة." });
+    if (await db.Purchases.AnyAsync(x => x.Id != id && x.VehicleId == purchase.VehicleId && x.Status == PurchaseStatus.Received, ct))
+        return Results.Conflict(new { message = "سبق استلام عملية شراء لهذه السيارة." });
     try
     {
         vehicle.RecordPurchasePrice(purchase.Amount);
@@ -605,9 +678,11 @@ commerce.MapPost("/purchases/{id:guid}/receive", async (Guid id, AutoProDbContex
             ("2000", 0m, purchase.Amount, "إثبات مستحقات المورد"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Receive", "Purchase", id.ToString(), $"Vehicle {vehicle.Id}; cost {purchase.Amount}"));
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return Results.Ok(new { purchase.Id, purchase.Status, purchase.ReceivedAtUtc });
     }
     catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+    catch (DbUpdateException) { return Results.Conflict(new { message = "سبق استلام شراء لهذه السيارة أو تعذر حفظ العملية." }); }
 }).RequireAuthorization("InventoryWrite");
 
 commerce.MapPost("/purchases/{id:guid}/cancel", async (Guid id, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
@@ -691,7 +766,8 @@ commerce.MapPost("/sales/{id:guid}/cancel", async (Guid id, AutoProDbContext db,
 
 commerce.MapGet("/invoices", async (AutoProDbContext db, CancellationToken ct) =>
     Results.Ok(await db.Invoices.AsNoTracking().OrderByDescending(x => x.IssuedAtUtc)
-        .Select(x => new { x.Id, x.SaleId, x.Number, x.TotalAmount, x.PaidAmount, balance = x.TotalAmount - x.PaidAmount, x.Status, x.IssuedAtUtc }).ToListAsync(ct)));
+        .Select(x => new { x.Id, x.SaleId, x.Number, x.TotalAmount, x.PaidAmount,
+            balance = x.Status == InvoiceStatus.Refunded ? 0m : x.TotalAmount - x.PaidAmount, x.Status, x.IssuedAtUtc }).ToListAsync(ct)));
 
 commerce.MapPost("/invoices/{id:guid}/payments", async (Guid id, PaymentWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
 {
@@ -703,7 +779,8 @@ commerce.MapPost("/invoices/{id:guid}/payments", async (Guid id, PaymentWriteReq
         invoice.RegisterPayment(request.Amount);
         var installmentPlan = await db.InstallmentPlans.Include(x => x.Installments)
             .FirstOrDefaultAsync(x => x.InvoiceId == invoice.Id, ct);
-        installmentPlan?.RegisterPayment(request.Amount);
+        if (installmentPlan?.Status == InstallmentPlanStatus.Active)
+            installmentPlan.RegisterPayment(request.Amount);
         var payment = new Payment(invoice.Id, request.Amount, request.Method, request.Reference);
         db.Payments.Add(payment);
         await PostAutomaticJournalAsync(db, $"AM-{payment.Id:N}", $"تحصيل دفعة فاتورة {invoice.Number}",
@@ -723,7 +800,7 @@ commerce.MapGet("/invoices/{id:guid}/payments", async (Guid id, AutoProDbContext
     Results.Ok(await db.Payments.AsNoTracking().Where(x => x.InvoiceId == id).OrderBy(x => x.PaidAtUtc)
         .Select(x => new { x.Id, x.Amount, x.Method, x.Reference, x.PaidAtUtc }).ToListAsync(ct)));
 
-var lifecycle = app.MapGroup("/api").WithTags("Reservations, contracts and returns").RequireAuthorization();
+var lifecycle = app.MapGroup("/api").WithTags("Reservations, contracts and returns").RequireAuthorization("ManagementRead");
 
 lifecycle.MapGet("/reservations", async (AutoProDbContext db, CancellationToken ct) =>
     Results.Ok(await db.VehicleReservations.AsNoTracking().OrderByDescending(x => x.CreatedAtUtc)
@@ -746,6 +823,10 @@ lifecycle.MapPost("/reservations", async (ReservationWriteRequest request, AutoP
         var reservation = new VehicleReservation(request.CustomerId, request.VehicleId, request.ExpiresAtUtc, request.DepositAmount, request.Notes);
         vehicle.ChangeStatus(VehicleStatus.Reserved);
         db.VehicleReservations.Add(reservation);
+        if (reservation.DepositAmount > 0)
+            await PostAutomaticJournalAsync(db, $"RD-{reservation.Id:N}", $"استلام عربون الحجز {reservation.Id}",
+                ct, ("1000", reservation.DepositAmount, 0m, "استلام عربون قابل للاسترداد"),
+                ("2100", 0m, reservation.DepositAmount, "إثبات التزام عربون العميل"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Create", "VehicleReservation", reservation.Id.ToString()));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -778,6 +859,11 @@ lifecycle.MapPost("/reservations/{id:guid}/cancel", async (Guid id, AutoProDbCon
     {
         reservation.Cancel();
         if (vehicle?.Status == VehicleStatus.Reserved) vehicle.ChangeStatus(VehicleStatus.Available);
+        if (reservation.DepositAmount > 0 &&
+            await db.JournalEntries.AnyAsync(x => x.Number == $"RD-{reservation.Id:N}", ct))
+            await PostAutomaticJournalAsync(db, $"RF-{reservation.Id:N}", $"رد عربون الحجز الملغى {reservation.Id}",
+                ct, ("2100", reservation.DepositAmount, 0m, "إلغاء التزام عربون العميل"),
+                ("1000", 0m, reservation.DepositAmount, "رد العربون إلى العميل"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Cancel", "VehicleReservation", id.ToString()));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -796,6 +882,11 @@ lifecycle.MapPost("/reservations/{id:guid}/expire", async (Guid id, AutoProDbCon
     {
         reservation.Expire();
         if (vehicle?.Status == VehicleStatus.Reserved) vehicle.ChangeStatus(VehicleStatus.Available);
+        if (reservation.DepositAmount > 0 &&
+            await db.JournalEntries.AnyAsync(x => x.Number == $"RD-{reservation.Id:N}", ct))
+            await PostAutomaticJournalAsync(db, $"RF-{reservation.Id:N}", $"رد عربون الحجز المنتهي {reservation.Id}",
+                ct, ("2100", reservation.DepositAmount, 0m, "إلغاء التزام عربون العميل"),
+                ("1000", 0m, reservation.DepositAmount, "رد العربون إلى العميل"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Expire", "VehicleReservation", id.ToString()));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -830,9 +921,15 @@ lifecycle.MapPost("/reservations/{id:guid}/complete-sale", async (Guid id, Reser
             invoice.RegisterPayment(reservation.DepositAmount);
             var depositPayment = new Payment(invoice.Id, reservation.DepositAmount, "ReservationDeposit", reservation.Id.ToString());
             db.Payments.Add(depositPayment);
-            await PostAutomaticJournalAsync(db, $"AM-{depositPayment.Id:N}", $"تحصيل عربون الحجز {reservation.Id}",
-                ct, ("1000", reservation.DepositAmount, 0m, "استلام عربون الحجز"),
-                ("1100", 0m, reservation.DepositAmount, "تخفيض ذمم العميل"));
+            var depositWasCollected = await db.JournalEntries.AnyAsync(x => x.Number == $"RD-{reservation.Id:N}", ct);
+            if (depositWasCollected)
+                await PostAutomaticJournalAsync(db, $"RC-{depositPayment.Id:N}", $"تحويل عربون الحجز إلى دفعة فاتورة {reservation.Id}",
+                    ct, ("2100", reservation.DepositAmount, 0m, "إقفال التزام عربون العميل"),
+                    ("1100", 0m, reservation.DepositAmount, "تخفيض ذمم العميل بالعربون"));
+            else
+                await PostAutomaticJournalAsync(db, $"AM-{depositPayment.Id:N}", $"تسجيل عربون قديم عند إتمام الحجز {reservation.Id}",
+                    ct, ("1000", reservation.DepositAmount, 0m, "تسجيل تحصيل العربون"),
+                    ("1100", 0m, reservation.DepositAmount, "تخفيض ذمم العميل"));
         }
         await PostAutomaticJournalAsync(db, $"AS-{sale.Id:N}", $"تأكيد بيع السيارة المحجوزة {vehicle.Make} {vehicle.Model}",
             ct, ("1100", sale.Amount, 0m, "إثبات ذمة العميل"),
@@ -920,6 +1017,9 @@ lifecycle.MapPost("/returns/{id:guid}/approve", async (Guid id, ResolutionReques
     {
         var unpaidAmount = decimal.Round(invoice.TotalAmount - invoice.PaidAmount, 2);
         var retainedAmount = invoice.VoidForReturn(vehicleReturn.RefundAmount);
+        var installmentPlan = await db.InstallmentPlans.FirstOrDefaultAsync(x => x.InvoiceId == invoice.Id, ct);
+        if (installmentPlan?.Status == InstallmentPlanStatus.Active)
+            installmentPlan.Cancel();
         vehicleReturn.Approve(request.Notes, retainedAmount);
         vehicle.ChangeStatus(VehicleStatus.Maintenance);
         var returnLines = new List<(string Code, decimal Debit, decimal Credit, string? Memo)>
@@ -959,7 +1059,7 @@ lifecycle.MapPost("/returns/{id:guid}/reject", async (Guid id, ResolutionRequest
     catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
 }).RequireAuthorization("InventoryWrite");
 
-var accounting = app.MapGroup("/api").WithTags("Accounting and ledger").RequireAuthorization();
+var accounting = app.MapGroup("/api").WithTags("Accounting and ledger").RequireAuthorization("ManagementRead");
 
 accounting.MapGet("/accounts", async (AutoProDbContext db, CancellationToken ct) =>
     Results.Ok(await db.LedgerAccounts.AsNoTracking().OrderBy(x => x.Code)
@@ -983,6 +1083,8 @@ accounting.MapPost("/accounts/{id:guid}/deactivate", async (Guid id, AutoProDbCo
 {
     var account = await db.LedgerAccounts.FirstOrDefaultAsync(x => x.Id == id, ct);
     if (account is null) return Results.NotFound();
+    if (new[] { "1000", "1100", "1200", "2000", "2100", "3000", "4000", "4100", "5000" }.Contains(account.Code))
+        return Results.Conflict(new { message = "لا يمكن إيقاف حساب نظام أساسي تعتمد عليه العمليات الآلية." });
     if (await db.Cashboxes.AnyAsync(x => x.LedgerAccountId == id && x.IsActive, ct))
         return Results.Conflict(new { message = "لا يمكن إيقاف حساب مرتبط بصندوق نشط." });
     account.Deactivate();
@@ -998,8 +1100,9 @@ accounting.MapGet("/cashboxes", async (AutoProDbContext db, CancellationToken ct
 accounting.MapPost("/cashboxes", async (CashboxWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
 {
     var account = await db.LedgerAccounts.FirstOrDefaultAsync(x => x.Id == request.LedgerAccountId && x.IsActive, ct);
-    if (account is null || account.Type != LedgerAccountType.Asset)
-        return Results.BadRequest(new { message = "اختر حساب أصول نشطاً للصندوق." });
+    if (account is null || account.Type != LedgerAccountType.Asset ||
+        !account.Code.StartsWith("10", StringComparison.Ordinal))
+        return Results.BadRequest(new { message = "اختر حساب نقدية أو بنك نشطاً (رمز حساب يبدأ بـ 10) للصندوق." });
     try
     {
         var cashbox = new Cashbox(request.Name, request.LedgerAccountId, request.CurrencyCode ?? "YER");
@@ -1051,11 +1154,13 @@ accounting.MapPost("/journal-entries", async (JournalEntryWriteRequest request, 
 }).RequireAuthorization("InventoryWrite");
 
 accounting.MapGet("/installment-plans", async (AutoProDbContext db, CancellationToken ct) =>
-    Results.Ok(await db.InstallmentPlans.AsNoTracking().Include(x => x.Installments)
-        .OrderByDescending(x => x.CreatedAtUtc)
-        .Select(x => new { x.Id, x.InvoiceId, x.TotalAmount, x.Status, paidAmount = x.Installments.Sum(i => i.PaidAmount),
-            balance = x.TotalAmount - x.Installments.Sum(i => i.PaidAmount),
-            installments = x.Installments.OrderBy(i => i.Sequence).Select(i => new { i.Id, i.Sequence, i.DueAtUtc, i.Amount, i.PaidAmount, i.Status }) }).ToListAsync(ct)));
+    Results.Ok(await (from plan in db.InstallmentPlans.AsNoTracking()
+        join invoice in db.Invoices.AsNoTracking() on plan.InvoiceId equals invoice.Id
+        orderby plan.CreatedAtUtc descending
+        select new { plan.Id, plan.InvoiceId, plan.TotalAmount, plan.Status,
+            paidAmount = plan.Installments.Sum(i => i.PaidAmount),
+            balance = invoice.Status == InvoiceStatus.Refunded ? 0m : plan.TotalAmount - plan.Installments.Sum(i => i.PaidAmount),
+            installments = plan.Installments.OrderBy(i => i.Sequence).Select(i => new { i.Id, i.Sequence, i.DueAtUtc, i.Amount, i.PaidAmount, i.Status }) }).ToListAsync(ct)));
 
 accounting.MapPost("/invoices/{id:guid}/installment-plans", async (Guid id, InstallmentPlanWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
 {
@@ -1108,7 +1213,8 @@ accounting.MapGet("/customers/{id:guid}/debt", async (Guid id, AutoProDbContext 
     var invoices = await (from sale in db.Sales.AsNoTracking()
                           join invoice in db.Invoices.AsNoTracking() on sale.Id equals invoice.SaleId
                           where sale.CustomerId == id
-                          select new { invoice.Id, invoice.Number, invoice.TotalAmount, invoice.PaidAmount, balance = invoice.TotalAmount - invoice.PaidAmount, invoice.Status }).ToListAsync(ct);
+                          select new { invoice.Id, invoice.Number, invoice.TotalAmount, invoice.PaidAmount,
+                              balance = invoice.Status == InvoiceStatus.Refunded ? 0m : invoice.TotalAmount - invoice.PaidAmount, invoice.Status }).ToListAsync(ct);
     return Results.Ok(new { customer.Id, customer.Name, totalDebt = invoices.Sum(x => x.balance), invoices });
 });
 
@@ -1154,7 +1260,7 @@ static async Task PostAutomaticJournalAsync(
 }
 
 
-var reports = app.MapGroup("/api/reports").WithTags("Reports").RequireAuthorization();
+var reports = app.MapGroup("/api/reports").WithTags("Reports").RequireAuthorization("ManagementRead");
 
 reports.MapGet("/summary", async (AutoProDbContext db, DateTime? from, DateTime? to, CancellationToken ct) =>
 {
@@ -1162,31 +1268,41 @@ reports.MapGet("/summary", async (AutoProDbContext db, DateTime? from, DateTime?
         return Results.BadRequest(new { message = "تاريخ البداية يجب ألا يتجاوز تاريخ النهاية." });
     var start = from?.Date;
     var endExclusive = to?.Date.AddDays(1);
-    var sales = db.Sales.AsNoTracking().Where(x => x.Status == SaleStatus.Confirmed);
+    var sales =
+        from sale in db.Sales.AsNoTracking()
+        join vehicle in db.Vehicles.AsNoTracking() on sale.VehicleId equals vehicle.Id
+        where sale.Status == SaleStatus.Confirmed &&
+              !db.VehicleReturns.Any(r => r.SaleId == sale.Id && r.Status == VehicleReturnStatus.Approved)
+        select new { sale.Amount, sale.ConfirmedAtUtc, vehicle.PurchasePrice };
     if (start.HasValue) sales = sales.Where(x => x.ConfirmedAtUtc >= start.Value);
     if (endExclusive.HasValue) sales = sales.Where(x => x.ConfirmedAtUtc < endExclusive.Value);
-    var saleRows = await sales.Select(x => new { x.Amount, x.VehicleId }).ToListAsync(ct);
-    var saleVehicleIds = saleRows.Select(x => x.VehicleId).Distinct().ToArray();
-    var costs = await db.Vehicles.AsNoTracking().Where(x => saleVehicleIds.Contains(x.Id))
-        .Select(x => new { x.Id, x.PurchasePrice }).ToListAsync(ct);
-    var costByVehicle = costs.ToDictionary(x => x.Id, x => x.PurchasePrice);
-    var invoices = await db.Invoices.AsNoTracking().Where(x => x.Status != InvoiceStatus.Refunded)
-        .Select(x => new { x.TotalAmount, x.PaidAmount }).ToListAsync(ct);
+    var salesCount = await sales.CountAsync(ct);
+    var salesTotal = await sales.SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+    var estimatedCost = await sales.SumAsync(x => (decimal?)x.PurchasePrice, ct) ?? 0m;
     var receivedPurchases = db.Purchases.AsNoTracking().Where(x => x.Status == PurchaseStatus.Received);
     if (start.HasValue) receivedPurchases = receivedPurchases.Where(x => x.ReceivedAtUtc >= start.Value);
     if (endExclusive.HasValue) receivedPurchases = receivedPurchases.Where(x => x.ReceivedAtUtc < endExclusive.Value);
+    var receivables = await db.Invoices.AsNoTracking()
+        .Where(x => x.Status != InvoiceStatus.Refunded)
+        .SumAsync(x => (decimal?)(x.TotalAmount - x.PaidAmount), ct) ?? 0m;
+    var payables = await (from line in db.JournalEntryLines.AsNoTracking()
+                          join entry in db.JournalEntries.AsNoTracking() on line.JournalEntryId equals entry.Id
+                          join account in db.LedgerAccounts.AsNoTracking() on line.LedgerAccountId equals account.Id
+                          where account.Code == "2000" && entry.Status == JournalEntryStatus.Posted
+                          select line.Credit - line.Debit).SumAsync(ct);
     return Results.Ok(new
     {
-        salesCount = saleRows.Count,
-        salesTotal = saleRows.Sum(x => x.Amount),
-        estimatedCost = saleRows.Sum(x => costByVehicle.GetValueOrDefault(x.VehicleId)),
-        estimatedGrossProfit = saleRows.Sum(x => x.Amount - costByVehicle.GetValueOrDefault(x.VehicleId)),
+        salesCount,
+        salesTotal,
+        estimatedCost,
+        estimatedGrossProfit = salesTotal - estimatedCost,
         receivedPurchasesTotal = await receivedPurchases.SumAsync(x => (decimal?)x.Amount, ct) ?? 0m,
         availableVehicles = await db.Vehicles.CountAsync(x => x.Status == VehicleStatus.Available, ct),
         reservedVehicles = await db.Vehicles.CountAsync(x => x.Status == VehicleStatus.Reserved, ct),
         soldVehicles = await db.Vehicles.CountAsync(x => x.Status == VehicleStatus.Sold, ct),
         inventoryCostValue = await db.Vehicles.Where(x => x.Status != VehicleStatus.Sold).SumAsync(x => (decimal?)x.PurchasePrice, ct) ?? 0m,
-        receivables = invoices.Sum(x => x.TotalAmount - x.PaidAmount)
+        receivables,
+        payables
     });
 });
 
@@ -1199,7 +1315,8 @@ reports.MapGet("/sales", async (AutoProDbContext db, DateTime? from, DateTime? t
             join vehicle in db.Vehicles.AsNoTracking() on sale.VehicleId equals vehicle.Id
             join customer0 in db.Customers.AsNoTracking() on sale.CustomerId equals customer0.Id into customers
             from customer in customers.DefaultIfEmpty()
-            where sale.Status == SaleStatus.Confirmed
+            where sale.Status == SaleStatus.Confirmed &&
+                  !db.VehicleReturns.Any(r => r.SaleId == sale.Id && r.Status == VehicleReturnStatus.Approved)
             select new { sale.Id, sale.Amount, sale.ConfirmedAtUtc, vehicle.Make, vehicle.Model, vehicle.ModelYear, vehicle.PurchasePrice, CustomerName = customer == null ? "عميل نقدي" : customer.Name };
     if (from.HasValue) q = q.Where(x => x.ConfirmedAtUtc >= from.Value.Date);
     if (to.HasValue) q = q.Where(x => x.ConfirmedAtUtc < to.Value.Date.AddDays(1));
@@ -1244,12 +1361,13 @@ reports.MapGet("/ledger", async (AutoProDbContext db, DateTime? from, DateTime? 
             select new { account.Code, AccountName = account.Name, entry.EntryDateUtc, entry.Number, entry.Description, line.Debit, line.Credit };
     if (from.HasValue) q = q.Where(x => x.EntryDateUtc >= from.Value.Date);
     if (to.HasValue) q = q.Where(x => x.EntryDateUtc < to.Value.Date.AddDays(1));
-    var rows = await q.OrderByDescending(x => x.EntryDateUtc).Take(1000).ToListAsync(ct);
-    var accounts = rows.GroupBy(x => new { x.Code, x.AccountName }).Select(g => new
+    var totalCount = await q.CountAsync(ct);
+    var accounts = await q.GroupBy(x => new { x.Code, x.AccountName }).Select(g => new
     {
         g.Key.Code, g.Key.AccountName, debit = g.Sum(x => x.Debit), credit = g.Sum(x => x.Credit), balance = g.Sum(x => x.Debit - x.Credit)
-    }).OrderBy(x => x.Code).ToList();
-    return Results.Ok(new { accounts, entries = rows });
+    }).OrderBy(x => x.Code).ToListAsync(ct);
+    var rows = await q.OrderByDescending(x => x.EntryDateUtc).Take(1000).ToListAsync(ct);
+    return Results.Ok(new { accounts, entries = rows, totalCount, entriesTruncated = totalCount > rows.Count });
 });
 
 app.Run();
@@ -1284,7 +1402,7 @@ public sealed record VehicleResponse(
     int MileageKm,
     VehicleCondition Condition,
     VehicleStatus Status,
-    decimal PurchasePrice,
+    decimal? PurchasePrice,
     decimal AskingPrice,
     string? Notes,
     DateTime CreatedAtUtc,

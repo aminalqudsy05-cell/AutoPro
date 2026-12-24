@@ -70,6 +70,7 @@ public sealed class JournalEntry
         if (string.IsNullOrWhiteSpace(number) || number.Trim().Length > 40) throw new ArgumentException("Journal entry number is required.", nameof(number));
         if (string.IsNullOrWhiteSpace(description) || description.Trim().Length > 500) throw new ArgumentException("Journal entry description is required.", nameof(description));
         Id = Guid.NewGuid(); Number = number.Trim(); Description = description.Trim();
+        if (entryDateUtc == default) throw new ArgumentException("Journal entry date is required.", nameof(entryDateUtc));
         EntryDateUtc = entryDateUtc.Kind == DateTimeKind.Utc ? entryDateUtc : entryDateUtc.ToUniversalTime();
         Status = JournalEntryStatus.Draft; CreatedAtUtc = DateTime.UtcNow;
     }
@@ -78,10 +79,14 @@ public sealed class JournalEntry
     {
         if (Status != JournalEntryStatus.Draft) throw new InvalidOperationException("Posted journal entries cannot be changed.");
         if (accountId == Guid.Empty) throw new ArgumentException("Ledger account is required.", nameof(accountId));
-        if (debit < 0 || credit < 0 || (debit == 0 && credit == 0) || (debit > 0 && credit > 0))
-            throw new ArgumentException("Each journal line must contain either a positive debit or a positive credit.");
+        var normalizedDebit = decimal.Round(debit, 2, MidpointRounding.AwayFromZero);
+        var normalizedCredit = decimal.Round(credit, 2, MidpointRounding.AwayFromZero);
+        if (normalizedDebit < 0 || normalizedCredit < 0 ||
+            (normalizedDebit == 0 && normalizedCredit == 0) ||
+            (normalizedDebit > 0 && normalizedCredit > 0))
+            throw new ArgumentException("Each journal line must contain either a positive debit or a positive credit of at least 0.01.");
         if (memo?.Length > 250) throw new ArgumentException("Journal line memo is too long.", nameof(memo));
-        _lines.Add(new JournalEntryLine(Id, accountId, debit, credit, memo));
+        _lines.Add(new JournalEntryLine(Id, accountId, normalizedDebit, normalizedCredit, memo));
     }
 
     public void Post()
@@ -130,9 +135,12 @@ public sealed class InstallmentPlan
         if (invoiceId == Guid.Empty) throw new ArgumentException("Invoice is required.", nameof(invoiceId));
         if (totalAmount <= 0) throw new ArgumentOutOfRangeException(nameof(totalAmount));
         if (installmentCount is < 1 or > 60) throw new ArgumentOutOfRangeException(nameof(installmentCount));
-        Id = Guid.NewGuid(); InvoiceId = invoiceId; TotalAmount = decimal.Round(totalAmount, 2);
+        var normalizedTotal = decimal.Round(totalAmount, 2, MidpointRounding.AwayFromZero);
+        if (normalizedTotal < installmentCount * 0.01m)
+            throw new ArgumentException("The total must provide at least 0.01 for every installment.", nameof(totalAmount));
+        Id = Guid.NewGuid(); InvoiceId = invoiceId; TotalAmount = normalizedTotal;
         Status = InstallmentPlanStatus.Active; CreatedAtUtc = DateTime.UtcNow;
-        var baseAmount = decimal.Round(TotalAmount / installmentCount, 2, MidpointRounding.AwayFromZero);
+        var baseAmount = decimal.Round(TotalAmount / installmentCount, 2, MidpointRounding.ToZero);
         var allocated = 0m;
         for (var i = 1; i <= installmentCount; i++)
         {
@@ -148,8 +156,9 @@ public sealed class InstallmentPlan
     public void RegisterPayment(decimal amount)
     {
         if (Status != InstallmentPlanStatus.Active) throw new InvalidOperationException("Only active installment plans accept payments.");
-        if (amount <= 0 || amount > Balance) throw new ArgumentOutOfRangeException(nameof(amount), "Payment must be positive and cannot exceed the installment balance.");
-        var remaining = decimal.Round(amount, 2);
+        var remaining = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
+        if (remaining <= 0 || remaining > Balance)
+            throw new ArgumentOutOfRangeException(nameof(amount), "Payment must be at least 0.01 and cannot exceed the installment balance.");
         foreach (var installment in Installments.OrderBy(x => x.Sequence))
         {
             if (remaining == 0) break;
@@ -191,7 +200,7 @@ public sealed class Installment
     internal void ApplyPayment(decimal amount)
     {
         if (amount <= 0 || amount > Amount - PaidAmount) throw new ArgumentOutOfRangeException(nameof(amount));
-        PaidAmount = decimal.Round(PaidAmount + amount, 2);
+        PaidAmount = decimal.Round(PaidAmount + amount, 2, MidpointRounding.AwayFromZero);
         Status = PaidAmount == Amount ? InstallmentStatus.Paid : InstallmentStatus.PartiallyPaid;
     }
 }

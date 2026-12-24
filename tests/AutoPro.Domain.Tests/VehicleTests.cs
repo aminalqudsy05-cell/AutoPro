@@ -39,6 +39,28 @@ public sealed class VehicleTests
             new Vehicle(make, model, year, VehicleCondition.Used, cost, price));
     }
 
+    [Fact]
+    public void SoldVehicle_CannotBeReturnedToAvailableWithoutReturnWorkflow()
+    {
+        var vehicle = CreateVehicle();
+        vehicle.ChangeStatus(VehicleStatus.Sold);
+
+        Assert.Throws<InvalidOperationException>(() => vehicle.ChangeStatus(VehicleStatus.Available));
+        Assert.Equal(VehicleStatus.Sold, vehicle.Status);
+    }
+
+    [Fact]
+    public void SoldVehicle_MustPassThroughMaintenanceBeforeReturningToStock()
+    {
+        var vehicle = CreateVehicle();
+        vehicle.ChangeStatus(VehicleStatus.Sold);
+
+        vehicle.ChangeStatus(VehicleStatus.Maintenance);
+        vehicle.ChangeStatus(VehicleStatus.Available);
+
+        Assert.Equal(VehicleStatus.Available, vehicle.Status);
+    }
+
     private static Vehicle CreateVehicle() =>
         new("Toyota", "Camry", 2022, VehicleCondition.Used, 10000m, 13000m);
 }

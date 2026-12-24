@@ -58,10 +58,11 @@ public sealed class CommerceEntityTests
         invoice.RegisterPayment(800m);
         var retained = invoice.VoidForReturn(300m);
         Assert.Equal(500m, retained);
-        Assert.Equal(0m, invoice.TotalAmount);
-        Assert.Equal(0m, invoice.PaidAmount);
+        Assert.Equal(1000m, invoice.TotalAmount);
+        Assert.Equal(800m, invoice.PaidAmount);
         Assert.Equal(InvoiceStatus.Refunded, invoice.Status);
         Assert.Throws<InvalidOperationException>(() => invoice.VoidForReturn(1m));
+        Assert.Throws<InvalidOperationException>(() => invoice.RegisterPayment(1m));
     }
 
     [Fact]
@@ -98,6 +99,31 @@ public sealed class CommerceEntityTests
         Assert.Equal(VehicleReturnStatus.Approved, vehicleReturn.Status);
         Assert.Equal(125m, vehicleReturn.RetainedAmount);
         Assert.Throws<InvalidOperationException>(() => vehicleReturn.Reject());
+    }
+
+    [Fact]
+    public void Invoice_RejectsPaymentsThatRoundToZeroWithoutChangingState()
+    {
+        var invoice = new Invoice(Guid.NewGuid(), 100m, "INV-SUBCENT-01");
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => invoice.RegisterPayment(0.004m));
+        Assert.Equal(0m, invoice.PaidAmount);
+        Assert.Equal(InvoiceStatus.Issued, invoice.Status);
+    }
+
+    [Fact]
+    public void Reservation_RejectsDepositsThatRoundToZero()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new VehicleReservation(Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow.AddDays(2), 0.004m));
+    }
+
+    [Fact]
+    public void PurchaseAndSale_RejectAmountsBelowTheSmallestCurrencyUnit()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Purchase(Guid.NewGuid(), Guid.NewGuid(), 0.004m));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Sale(Guid.NewGuid(), 0.004m));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Payment(Guid.NewGuid(), 0.004m, "Cash"));
     }
 
     [Fact]
