@@ -125,7 +125,7 @@ public sealed class VehicleReturn
         if (Status != VehicleReturnStatus.Requested) throw new InvalidOperationException("Only requested returns can be approved.");
         if (notes?.Length > 1000) throw new ArgumentException("Resolution notes are too long.", nameof(notes));
         if (retainedAmount < 0) throw new ArgumentOutOfRangeException(nameof(retainedAmount));
-        RetainedAmount = decimal.Round(retainedAmount, 2);
+        RetainedAmount = decimal.Round(retainedAmount, 2, MidpointRounding.AwayFromZero);
         Status = VehicleReturnStatus.Approved; ResolvedAtUtc = DateTime.UtcNow;
         ResolutionNotes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
     }
