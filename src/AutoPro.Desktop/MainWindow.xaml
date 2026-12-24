@@ -91,6 +91,9 @@
                     <Button Content="تغيير الحالة" Width="120" Height="36" Margin="10,0,0,0"
                             Background="{StaticResource BrandBrush}" Foreground="White"
                             BorderThickness="0" Click="ChangeVehicleStatusButton_Click"/>
+                    <Button Content="إضافة صورة" Width="110" Height="36" Margin="10,0,0,0"
+                            Background="{StaticResource BrandBrush}" Foreground="White"
+                            BorderThickness="0" Click="UploadVehicleImageButton_Click"/>
                 </StackPanel>
                 <Grid Grid.Row="3">
                         <Grid.RowDefinitions>
