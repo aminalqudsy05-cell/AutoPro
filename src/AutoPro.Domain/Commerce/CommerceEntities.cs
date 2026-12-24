@@ -4,7 +4,7 @@ namespace AutoPro.Domain.Commerce;
 
 public enum PurchaseStatus { Draft = 1, Received = 2, Cancelled = 3 }
 public enum SaleStatus { Draft = 1, Confirmed = 2, Cancelled = 3 }
-public enum InvoiceStatus { Issued = 1, PartiallyPaid = 2, Paid = 3 }
+public enum InvoiceStatus { Issued = 1, PartiallyPaid = 2, Paid = 3, PartiallyRefunded = 4, Refunded = 5 }
 
 public sealed class Customer
 {
@@ -131,6 +131,14 @@ public sealed class Invoice
         if (amount > TotalAmount - PaidAmount) throw new InvalidOperationException("Payment exceeds the invoice balance.");
         PaidAmount = decimal.Round(PaidAmount + amount, 2);
         Status = PaidAmount == TotalAmount ? InvoiceStatus.Paid : InvoiceStatus.PartiallyPaid;
+    }
+
+    public void RegisterRefund(decimal amount)
+    {
+        if (amount <= 0) throw new ArgumentOutOfRangeException(nameof(amount));
+        if (amount > PaidAmount) throw new InvalidOperationException("Refund exceeds the amount collected.");
+        PaidAmount = decimal.Round(PaidAmount - amount, 2);
+        Status = PaidAmount == 0 ? InvoiceStatus.Refunded : InvoiceStatus.PartiallyRefunded;
     }
 }
 
