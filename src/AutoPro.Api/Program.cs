@@ -1285,6 +1285,11 @@ reports.MapGet("/summary", async (AutoProDbContext db, DateTime? from, DateTime?
     var receivables = await db.Invoices.AsNoTracking()
         .Where(x => x.Status != InvoiceStatus.Refunded)
         .SumAsync(x => (decimal?)(x.TotalAmount - x.PaidAmount), ct) ?? 0m;
+    var payables = await (from line in db.JournalEntryLines.AsNoTracking()
+                          join entry in db.JournalEntries.AsNoTracking() on line.JournalEntryId equals entry.Id
+                          join account in db.LedgerAccounts.AsNoTracking() on line.LedgerAccountId equals account.Id
+                          where account.Code == "2000" && entry.Status == JournalEntryStatus.Posted
+                          select line.Credit - line.Debit).SumAsync(ct);
     return Results.Ok(new
     {
         salesCount,
@@ -1296,7 +1301,8 @@ reports.MapGet("/summary", async (AutoProDbContext db, DateTime? from, DateTime?
         reservedVehicles = await db.Vehicles.CountAsync(x => x.Status == VehicleStatus.Reserved, ct),
         soldVehicles = await db.Vehicles.CountAsync(x => x.Status == VehicleStatus.Sold, ct),
         inventoryCostValue = await db.Vehicles.Where(x => x.Status != VehicleStatus.Sold).SumAsync(x => (decimal?)x.PurchasePrice, ct) ?? 0m,
-        receivables
+        receivables,
+        payables
     });
 });
 
