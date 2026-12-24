@@ -76,7 +76,8 @@
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="رقم الطلب" Binding="{Binding Id}" Width="2*"/>
                             <DataGridTextColumn Header="رقم البيع" Binding="{Binding SaleId}" Width="2*"/>
-                            <DataGridTextColumn Header="المبلغ" Binding="{Binding RefundAmount}" Width="*"/>
+                            <DataGridTextColumn Header="المبلغ المسترد" Binding="{Binding RefundAmount}" Width="*"/>
+                            <DataGridTextColumn Header="المبلغ المحتفظ به" Binding="{Binding RetainedAmount}" Width="*"/>
                             <DataGridTextColumn Header="السبب" Binding="{Binding Reason}" Width="2*"/>
                             <DataGridTextColumn Header="الحالة" Binding="{Binding StatusText}" Width="*"/>
                         </DataGrid.Columns>
