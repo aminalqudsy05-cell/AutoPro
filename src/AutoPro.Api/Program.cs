@@ -95,18 +95,22 @@ await using (var startupScope = app.Services.CreateAsyncScope())
         }
     }
 
-    if (!await db.LedgerAccounts.AnyAsync())
+    var defaultAccounts = new[]
     {
-        db.LedgerAccounts.AddRange(
-            new LedgerAccount("1000", "الصندوق", LedgerAccountType.Asset),
-            new LedgerAccount("1100", "العملاء / الذمم المدينة", LedgerAccountType.Asset),
-            new LedgerAccount("1200", "مخزون السيارات", LedgerAccountType.Asset),
-            new LedgerAccount("2000", "الموردون / الذمم الدائنة", LedgerAccountType.Liability),
-            new LedgerAccount("3000", "رأس المال", LedgerAccountType.Equity),
-            new LedgerAccount("4000", "إيرادات المبيعات", LedgerAccountType.Revenue),
-            new LedgerAccount("5000", "تكلفة المبيعات والمصروفات", LedgerAccountType.Expense));
+        new LedgerAccount("1000", "الصندوق", LedgerAccountType.Asset),
+        new LedgerAccount("1100", "العملاء / الذمم المدينة", LedgerAccountType.Asset),
+        new LedgerAccount("1200", "مخزون السيارات", LedgerAccountType.Asset),
+        new LedgerAccount("2000", "الموردون / الذمم الدائنة", LedgerAccountType.Liability),
+        new LedgerAccount("3000", "رأس المال", LedgerAccountType.Equity),
+        new LedgerAccount("4000", "إيرادات المبيعات", LedgerAccountType.Revenue),
+        new LedgerAccount("4100", "إيرادات المبالغ المحتفظ بها من المرتجعات", LedgerAccountType.Revenue),
+        new LedgerAccount("5000", "تكلفة المبيعات والمصروفات", LedgerAccountType.Expense)
+    };
+    var existingAccountCodes = await db.LedgerAccounts.Select(x => x.Code).ToListAsync();
+    foreach (var account in defaultAccounts.Where(x => !existingAccountCodes.Contains(x.Code)))
+        db.LedgerAccounts.Add(account);
+    if (defaultAccounts.Any(x => !existingAccountCodes.Contains(x.Code)))
         await db.SaveChangesAsync();
-    }
 
     var bootstrapEmail = Environment.GetEnvironmentVariable("BOOTSTRAP_ADMIN_EMAIL")
         ?? builder.Configuration["BootstrapAdmin:Email"];
@@ -596,6 +600,9 @@ commerce.MapPost("/purchases/{id:guid}/receive", async (Guid id, AutoProDbContex
     {
         vehicle.RecordPurchasePrice(purchase.Amount);
         purchase.MarkReceived();
+        await PostAutomaticJournalAsync(db, $"AP-{purchase.Id:N}", $"استلام مشتريات السيارة {vehicle.Make} {vehicle.Model}",
+            ct, ("1200", purchase.Amount, 0m, "إضافة السيارة إلى المخزون"),
+            ("2000", 0m, purchase.Amount, "إثبات مستحقات المورد"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Receive", "Purchase", id.ToString(), $"Vehicle {vehicle.Id}; cost {purchase.Amount}"));
         await db.SaveChangesAsync(ct);
         return Results.Ok(new { purchase.Id, purchase.Status, purchase.ReceivedAtUtc });
@@ -655,6 +662,13 @@ commerce.MapPost("/sales/{id:guid}/confirm", async (Guid id, AutoProDbContext db
     vehicle.ChangeStatus(VehicleStatus.Sold);
     var invoice = new Invoice(sale.Id, sale.Amount, $"INV-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid():N}"[..25]);
     db.Invoices.Add(invoice);
+    await PostAutomaticJournalAsync(db, $"AS-{sale.Id:N}", $"تأكيد بيع السيارة {vehicle.Make} {vehicle.Model}",
+        ct, ("1100", sale.Amount, 0m, "إثبات ذمة العميل"),
+        ("4000", 0m, sale.Amount, "إثبات إيراد البيع"));
+    if (vehicle.PurchasePrice > 0)
+        await PostAutomaticJournalAsync(db, $"AC-{sale.Id:N}", $"إثبات تكلفة السيارة المباعة {vehicle.Make} {vehicle.Model}",
+            ct, ("5000", vehicle.PurchasePrice, 0m, "تكلفة السيارة المباعة"),
+            ("1200", 0m, vehicle.PurchasePrice, "تخفيض مخزون السيارات"));
     db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Confirm", "Sale", sale.Id.ToString(), invoice.Number));
     await db.SaveChangesAsync(ct);
     await tx.CommitAsync(ct);
@@ -692,6 +706,9 @@ commerce.MapPost("/invoices/{id:guid}/payments", async (Guid id, PaymentWriteReq
         installmentPlan?.RegisterPayment(request.Amount);
         var payment = new Payment(invoice.Id, request.Amount, request.Method, request.Reference);
         db.Payments.Add(payment);
+        await PostAutomaticJournalAsync(db, $"AM-{payment.Id:N}", $"تحصيل دفعة فاتورة {invoice.Number}",
+            ct, ("1000", payment.Amount, 0m, $"تحصيل بواسطة {payment.Method}"),
+            ("1100", 0m, payment.Amount, "تخفيض ذمم العميل"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Payment", "Invoice", invoice.Id.ToString(), $"{payment.Amount} {payment.Method}"));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -811,8 +828,19 @@ lifecycle.MapPost("/reservations/{id:guid}/complete-sale", async (Guid id, Reser
         if (reservation.DepositAmount > 0)
         {
             invoice.RegisterPayment(reservation.DepositAmount);
-            db.Payments.Add(new Payment(invoice.Id, reservation.DepositAmount, "ReservationDeposit", reservation.Id.ToString()));
+            var depositPayment = new Payment(invoice.Id, reservation.DepositAmount, "ReservationDeposit", reservation.Id.ToString());
+            db.Payments.Add(depositPayment);
+            await PostAutomaticJournalAsync(db, $"AM-{depositPayment.Id:N}", $"تحصيل عربون الحجز {reservation.Id}",
+                ct, ("1000", reservation.DepositAmount, 0m, "استلام عربون الحجز"),
+                ("1100", 0m, reservation.DepositAmount, "تخفيض ذمم العميل"));
         }
+        await PostAutomaticJournalAsync(db, $"AS-{sale.Id:N}", $"تأكيد بيع السيارة المحجوزة {vehicle.Make} {vehicle.Model}",
+            ct, ("1100", sale.Amount, 0m, "إثبات ذمة العميل"),
+            ("4000", 0m, sale.Amount, "إثبات إيراد البيع"));
+        if (vehicle.PurchasePrice > 0)
+            await PostAutomaticJournalAsync(db, $"AC-{sale.Id:N}", $"إثبات تكلفة السيارة المباعة {vehicle.Make} {vehicle.Model}",
+                ct, ("5000", vehicle.PurchasePrice, 0m, "تكلفة السيارة المباعة"),
+                ("1200", 0m, vehicle.PurchasePrice, "تخفيض مخزون السيارات"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "CompleteSale", "VehicleReservation", id.ToString(), $"{invoice.Number}; deposit {reservation.DepositAmount}"));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -890,9 +918,23 @@ lifecycle.MapPost("/returns/{id:guid}/approve", async (Guid id, ResolutionReques
     if (vehicle is null || invoice is null) return Results.Conflict(new { message = "السيارة أو الفاتورة المرتبطة بعملية الإرجاع غير موجودة." });
     try
     {
+        var unpaidAmount = decimal.Round(invoice.TotalAmount - invoice.PaidAmount, 2);
         var retainedAmount = invoice.VoidForReturn(vehicleReturn.RefundAmount);
         vehicleReturn.Approve(request.Notes, retainedAmount);
         vehicle.ChangeStatus(VehicleStatus.Maintenance);
+        var returnLines = new List<(string Code, decimal Debit, decimal Credit, string? Memo)>
+        {
+            ("4000", sale!.Amount, 0m, "عكس إيراد عملية البيع المرتجعة")
+        };
+        if (unpaidAmount > 0) returnLines.Add(("1100", 0m, unpaidAmount, "إلغاء الرصيد المستحق على العميل"));
+        if (vehicleReturn.RefundAmount > 0) returnLines.Add(("1000", 0m, vehicleReturn.RefundAmount, "رد المبلغ إلى العميل"));
+        if (retainedAmount > 0) returnLines.Add(("4100", 0m, retainedAmount, "إثبات المبلغ المحتفظ به"));
+        await PostAutomaticJournalAsync(db, $"AR-{vehicleReturn.Id:N}", $"اعتماد إرجاع السيارة {vehicle.Make} {vehicle.Model}",
+            ct, returnLines.ToArray());
+        if (vehicle.PurchasePrice > 0)
+            await PostAutomaticJournalAsync(db, $"AI-{vehicleReturn.Id:N}", $"إعادة السيارة المرتجعة إلى المخزون {vehicle.Make} {vehicle.Model}",
+                ct, ("1200", vehicle.PurchasePrice, 0m, "إعادة تكلفة السيارة إلى المخزون"),
+                ("5000", 0m, vehicle.PurchasePrice, "عكس تكلفة المبيعات"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Approve", "VehicleReturn", id.ToString(), $"Refund {vehicleReturn.RefundAmount}; retained {retainedAmount}; {request.Notes}"));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -1047,6 +1089,9 @@ accounting.MapPost("/installment-plans/{id:guid}/payments", async (Guid id, Inst
         invoice.RegisterPayment(request.Amount);
         var payment = new Payment(invoice.Id, request.Amount, string.IsNullOrWhiteSpace(request.Method) ? "Installment" : request.Method, plan.Id.ToString());
         db.Payments.Add(payment);
+        await PostAutomaticJournalAsync(db, $"AM-{payment.Id:N}", $"تحصيل قسط الفاتورة {invoice.Number}",
+            ct, ("1000", payment.Amount, 0m, $"تحصيل قسط بواسطة {payment.Method}"),
+            ("1100", 0m, payment.Amount, "تخفيض ذمم العميل"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "InstallmentPayment", "InstallmentPlan", plan.Id.ToString(), payment.Amount.ToString(CultureInfo.InvariantCulture)));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -1083,6 +1128,30 @@ static VehicleResponse ToVehicleResponse(Vehicle x) =>
     new(x.Id, x.Make, x.Model, x.ModelYear, x.Vin, x.PlateNumber, x.Color,
         x.MileageKm, x.Condition, x.Status, x.PurchasePrice, x.AskingPrice,
         x.Notes, x.CreatedAtUtc, x.UpdatedAtUtc);
+
+static async Task PostAutomaticJournalAsync(
+    AutoProDbContext db,
+    string number,
+    string description,
+    CancellationToken cancellationToken,
+    params (string Code, decimal Debit, decimal Credit, string? Memo)[] lines)
+{
+    if (await db.JournalEntries.AnyAsync(x => x.Number == number, cancellationToken))
+        throw new InvalidOperationException($"Automatic journal entry '{number}' has already been recorded.");
+
+    var codes = lines.Select(x => x.Code).Distinct().ToArray();
+    var accounts = await db.LedgerAccounts
+        .Where(x => codes.Contains(x.Code) && x.IsActive)
+        .ToDictionaryAsync(x => x.Code, cancellationToken);
+    if (accounts.Count != codes.Length)
+        throw new InvalidOperationException("A required default accounting account is missing or inactive.");
+
+    var entry = new JournalEntry(number, description, DateTime.UtcNow);
+    foreach (var line in lines)
+        entry.AddLine(accounts[line.Code].Id, line.Debit, line.Credit, line.Memo);
+    entry.Post();
+    db.JournalEntries.Add(entry);
+}
 
 app.Run();
 
