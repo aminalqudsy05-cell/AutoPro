@@ -77,7 +77,8 @@ public sealed class Vehicle
         if (purchasePrice < 0) throw new ArgumentOutOfRangeException(nameof(purchasePrice));
         if (askingPrice < 0) throw new ArgumentOutOfRangeException(nameof(askingPrice));
         if (mileageKm < 0) throw new ArgumentOutOfRangeException(nameof(mileageKm));
-        if (vin?.Length > 17) throw new ArgumentException("VIN cannot exceed 17 characters.", nameof(vin));
+        var normalizedVin = string.IsNullOrWhiteSpace(vin) ? null : vin.Trim().ToUpperInvariant();
+        if (normalizedVin?.Length > 17) throw new ArgumentException("VIN cannot exceed 17 characters.", nameof(vin));
         if (plateNumber?.Length > 30) throw new ArgumentException("Plate number cannot exceed 30 characters.", nameof(plateNumber));
         if (color?.Length > 60) throw new ArgumentException("Color cannot exceed 60 characters.", nameof(color));
         if (notes?.Length > 2000) throw new ArgumentException("Notes cannot exceed 2000 characters.", nameof(notes));
@@ -88,7 +89,7 @@ public sealed class Vehicle
         Condition = condition;
         PurchasePrice = decimal.Round(purchasePrice, 2);
         AskingPrice = decimal.Round(askingPrice, 2);
-        Vin = string.IsNullOrWhiteSpace(vin) ? null : vin.Trim().ToUpperInvariant();
+        Vin = normalizedVin;
         PlateNumber = string.IsNullOrWhiteSpace(plateNumber) ? null : plateNumber.Trim();
         Color = string.IsNullOrWhiteSpace(color) ? null : color.Trim();
         MileageKm = mileageKm;
