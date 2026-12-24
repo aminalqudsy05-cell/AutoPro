@@ -34,6 +34,8 @@ jobs:
         run: dotnet tool install --global dotnet-ef --version 10.0.16
       - name: Restore
         run: dotnet restore ./AutoPro.sln
+      - name: Build before migration generation
+        run: dotnet build ./AutoPro.sln --configuration Release --no-restore
       - name: Generate migration when missing
         shell: pwsh
         run: |
