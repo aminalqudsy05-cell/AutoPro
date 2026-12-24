@@ -43,16 +43,52 @@
                                Foreground="#667085" FontSize="13" Margin="0,16,0,0"
                                TextWrapping="Wrap" TextAlignment="Center"/>
                 </StackPanel>
-                <StackPanel x:Name="SignedInPanel" Visibility="Collapsed"
-                            VerticalAlignment="Center" HorizontalAlignment="Center">
-                    <TextBlock Text="تم تسجيل الدخول بنجاح" FontSize="25" FontWeight="SemiBold"
-                               Foreground="{StaticResource BrandBrush}" HorizontalAlignment="Center"/>
-                    <TextBlock x:Name="WelcomeText" FontSize="17" Margin="0,14,0,0"
-                               Foreground="{StaticResource PrimaryTextBrush}" HorizontalAlignment="Center"/>
-                    <TextBlock Text="تم التحقق من الهوية. وحدات إدارة السيارات ستُفعّل في المراحل التالية."
-                               TextWrapping="Wrap" TextAlignment="Center" FontSize="14"
-                               Foreground="#667085" Margin="0,12,0,0" MaxWidth="560"/>
-                </StackPanel>
+                <Grid x:Name="SignedInPanel" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <DockPanel Margin="0,0,0,18">
+                        <TextBlock x:Name="WelcomeText" FontSize="20" FontWeight="SemiBold"
+                                   Foreground="{StaticResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                        <TextBlock Text="إدارة المخزون والسيارات" FontSize="15"
+                                   Foreground="#667085" VerticalAlignment="Center" Margin="20,0,0,0"/>
+                    </DockPanel>
+                    <DockPanel Grid.Row="1" Margin="0,0,0,14">
+                        <Button Content="تحديث" Width="110" Height="38" DockPanel.Dock="Left"
+                                Background="{StaticResource BrandBrush}" Foreground="White"
+                                BorderThickness="0" Click="RefreshVehiclesButton_Click"/>
+                        <TextBox x:Name="VehicleSearchTextBox" Height="38" Padding="10"
+                                 FontSize="14" Margin="0,0,10,0"
+                                 VerticalContentAlignment="Center"
+                                 ToolTip="ابحث بالماركة أو الموديل أو رقم الهيكل أو اللوحة"/>
+                        <Button Content="بحث" Width="90" Height="38" DockPanel.Dock="Right"
+                                Background="{StaticResource BrandBrush}" Foreground="White"
+                                BorderThickness="0" Click="SearchVehiclesButton_Click"/>
+                    </DockPanel>
+                    <Grid Grid.Row="2">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <DataGrid x:Name="VehiclesGrid" AutoGenerateColumns="False"
+                                  IsReadOnly="True" CanUserAddRows="False"
+                                  HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                  RowHeight="38" FontSize="13" SelectionMode="Single">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="الماركة" Binding="{Binding Make}" Width="*"/>
+                                <DataGridTextColumn Header="الموديل" Binding="{Binding Model}" Width="*"/>
+                                <DataGridTextColumn Header="السنة" Binding="{Binding ModelYear}" Width="70"/>
+                                <DataGridTextColumn Header="رقم الهيكل" Binding="{Binding Vin}" Width="1.5*"/>
+                                <DataGridTextColumn Header="الحالة" Binding="{Binding StatusText}" Width="100"/>
+                                <DataGridTextColumn Header="سعر البيع (ر.ي)" Binding="{Binding AskingPrice}" Width="130"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <TextBlock x:Name="InventoryStatusText" Grid.Row="1" Margin="0,12,0,0"
+                                   Foreground="#667085" FontSize="13"/>
+                    </Grid>
+                </Grid>
             </Grid>
         </Border>
     </Grid>
