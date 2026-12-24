@@ -177,3 +177,33 @@ public sealed class Payment
         Reference = string.IsNullOrWhiteSpace(reference) ? null : reference.Trim(); PaidAtUtc = DateTime.UtcNow;
     }
 }
+
+
+public sealed class SupplierPayment
+{
+    public Guid Id { get; private set; }
+    public Guid SupplierId { get; private set; }
+    public decimal Amount { get; private set; }
+    public string Method { get; private set; } = string.Empty;
+    public string? Reference { get; private set; }
+    public DateTime PaidAtUtc { get; private set; }
+
+    private SupplierPayment() { }
+
+    public SupplierPayment(Guid supplierId, decimal amount, string method, string? reference = null)
+    {
+        if (supplierId == Guid.Empty) throw new ArgumentException("Supplier is required.", nameof(supplierId));
+        if (amount <= 0) throw new ArgumentOutOfRangeException(nameof(amount));
+        if (string.IsNullOrWhiteSpace(method) || method.Trim().Length > 40)
+            throw new ArgumentException("Payment method is required.", nameof(method));
+        if (reference?.Length > 100) throw new ArgumentException("Payment reference is too long.", nameof(reference));
+        var normalizedAmount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
+        if (normalizedAmount <= 0) throw new ArgumentOutOfRangeException(nameof(amount), "Payment must be at least 0.01.");
+        Id = Guid.NewGuid();
+        SupplierId = supplierId;
+        Amount = normalizedAmount;
+        Method = method.Trim();
+        Reference = string.IsNullOrWhiteSpace(reference) ? null : reference.Trim();
+        PaidAtUtc = DateTime.UtcNow;
+    }
+}

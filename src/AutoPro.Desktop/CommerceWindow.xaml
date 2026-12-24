@@ -46,6 +46,40 @@
                     </StackPanel>
                 </Grid>
             </TabItem>
+            <TabItem Header="سداد الموردين">
+                <Grid Margin="14">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <WrapPanel Margin="0,0,0,12">
+                        <StackPanel Width="260" Margin="0,0,10,0">
+                            <TextBlock Text="المورد"/>
+                            <ComboBox x:Name="SupplierSettlementBox" Height="36" DisplayMemberPath="DisplayName"/>
+                        </StackPanel>
+                        <StackPanel Width="160" Margin="0,0,10,0">
+                            <TextBlock Text="مبلغ السداد (ر.ي)"/>
+                            <TextBox x:Name="SupplierPaymentAmountBox" Height="36" Padding="8"/>
+                        </StackPanel>
+                        <StackPanel Width="150" Margin="0,0,10,0">
+                            <TextBlock Text="طريقة السداد"/>
+                            <TextBox x:Name="SupplierPaymentMethodBox" Height="36" Padding="8" Text="Cash"/>
+                        </StackPanel>
+                        <StackPanel Width="170" VerticalAlignment="Bottom">
+                            <Button Content="تسجيل سداد المورد" Height="36" Click="RegisterSupplierPayment_Click"
+                                    Background="{StaticResource BrandBrush}" Foreground="White" BorderThickness="0"/>
+                        </StackPanel>
+                        <StackPanel Width="130" VerticalAlignment="Bottom">
+                            <Button Content="تحديث الأرصدة" Height="36" Margin="8,0,0,0" Click="RefreshSupplierBalances_Click"/>
+                        </StackPanel>
+                    </WrapPanel>
+                    <DataGrid Grid.Row="1" x:Name="SupplierBalancesGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="المورد" Binding="{Binding Name}" Width="*"/>
+                            <DataGridTextColumn Header="إجمالي المشتريات المستلمة" Binding="{Binding TotalPurchases}" Width="*"/>
+                            <DataGridTextColumn Header="إجمالي المسدد" Binding="{Binding TotalPaid}" Width="*"/>
+                            <DataGridTextColumn Header="المتبقي للمورد" Binding="{Binding Balance}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
             <TabItem Header="المشتريات">
                 <Grid Margin="14">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>

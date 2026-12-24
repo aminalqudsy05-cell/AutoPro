@@ -2,9 +2,9 @@ name: AUTO PRO - CodeQL Security Analysis
 
 on:
   push:
-    branches: [ main, full-project-quality-audit ]
+    branches: [ main, full-project-quality-audit, phase-8-supplier-settlements ]
   pull_request:
-    branches: [ phase-7-reports-printing ]
+    branches: [ phase-7-reports-printing, full-project-quality-audit ]
   schedule:
     - cron: '23 3 * * 1'
 
