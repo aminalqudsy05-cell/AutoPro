@@ -17,8 +17,8 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Restore
-        run: dotnet restore AutoPro.sln
+        run: dotnet restore ./AutoPro.sln
       - name: Build
-        run: dotnet build AutoPro.sln --configuration Release --no-restore
+        run: dotnet build ./AutoPro.sln --configuration Release --no-restore
       - name: Test
-        run: dotnet test AutoPro.sln --configuration Release --no-build --logger "trx;LogFileName=autopro-tests.trx"
+        run: dotnet test ./AutoPro.sln --configuration Release --no-build --logger "trx;LogFileName=autopro-tests.trx"
