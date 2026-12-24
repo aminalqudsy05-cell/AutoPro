@@ -108,6 +108,65 @@ public partial class MainWindow : Window
 
 
 
+
+    private async void UploadVehicleImageButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (VehiclesGrid.SelectedItem is not VehicleRow selected || _apiUri is null)
+        {
+            InventoryStatusText.Text = "حدد سيارة من القائمة أولاً.";
+            return;
+        }
+
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "اختر صورة السيارة",
+            Filter = "صور مدعومة|*.jpg;*.jpeg;*.png;*.webp",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        var contentType = Path.GetExtension(dialog.FileName).ToLowerInvariant() switch
+        {
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".png" => "image/png",
+            ".webp" => "image/webp",
+            _ => null
+        };
+        if (contentType is null)
+        {
+            InventoryStatusText.Text = "صيغة الصورة غير مدعومة.";
+            return;
+        }
+
+        InventoryStatusText.Text = "جارٍ رفع صورة السيارة...";
+        try
+        {
+            await using var fileStream = File.OpenRead(dialog.FileName);
+            using var multipart = new MultipartFormDataContent();
+            using var fileContent = new StreamContent(fileStream);
+            fileContent.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+            multipart.Add(fileContent, "file", Path.GetFileName(dialog.FileName));
+
+            using var response = await Http.PostAsync(
+                new Uri(_apiUri, $"/api/vehicles/{selected.Id}/images"), multipart);
+
+            InventoryStatusText.Text = response.IsSuccessStatusCode
+                ? "تم رفع صورة السيارة بنجاح."
+                : response.StatusCode == System.Net.HttpStatusCode.Forbidden
+                    ? "رفع الصور متاح للمدير ومدير المخزون فقط."
+                    : $"تعذر رفع الصورة. رمز الاستجابة: {(int)response.StatusCode}.";
+        }
+        catch (HttpRequestException)
+        {
+            InventoryStatusText.Text = "تعذر الاتصال بالخادم أثناء رفع الصورة.";
+        }
+        catch (TaskCanceledException)
+        {
+            InventoryStatusText.Text = "انتهت مهلة رفع الصورة.";
+        }
+    }
+
     private async void EditVehicleButton_Click(object sender, RoutedEventArgs e)
     {
         if (VehiclesGrid.SelectedItem is not VehicleRow selected || _apiUri is null)
