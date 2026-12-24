@@ -8,6 +8,7 @@ using AutoPro.Domain.Common;
 using AutoPro.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
@@ -490,6 +491,7 @@ vehicles.MapPost("/{id:guid}/images", async (
     }
 })
 .DisableAntiforgery()
+.WithMetadata(new RequestSizeLimitAttribute(11 * 1024 * 1024))
 .RequireAuthorization("InventoryWrite");
 
 vehicles.MapDelete("/{id:guid}/images/{imageId:guid}", async (
