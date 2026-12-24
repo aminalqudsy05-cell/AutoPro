@@ -105,6 +105,43 @@ public partial class MainWindow : Window
         }
     }
 
+
+    private async void AddVehicleButton_Click(object sender, RoutedEventArgs e)
+    {
+        var editor = new VehicleEditorWindow { Owner = this };
+        if (editor.ShowDialog() != true || editor.Draft is null || _apiUri is null)
+            return;
+
+        InventoryStatusText.Text = "جارٍ حفظ السيارة...";
+        try
+        {
+            using var response = await Http.PostAsJsonAsync(new Uri(_apiUri, "/api/vehicles"), editor.Draft);
+            if (response.IsSuccessStatusCode)
+            {
+                InventoryStatusText.Text = "تمت إضافة السيارة بنجاح.";
+                await LoadVehiclesAsync(VehicleSearchTextBox.Text.Trim());
+                return;
+            }
+
+            var message = response.StatusCode switch
+            {
+                System.Net.HttpStatusCode.Conflict => "رقم الهيكل مسجل مسبقاً أو توجد بيانات متعارضة.",
+                System.Net.HttpStatusCode.Unauthorized => "انتهت صلاحية الجلسة. سجل الدخول مرة أخرى.",
+                System.Net.HttpStatusCode.Forbidden => "ليس لديك صلاحية إضافة السيارات.",
+                _ => $"تعذر حفظ السيارة. رمز الاستجابة: {(int)response.StatusCode}."
+            };
+            InventoryStatusText.Text = message;
+        }
+        catch (HttpRequestException)
+        {
+            InventoryStatusText.Text = "تعذر الاتصال بالخادم أثناء حفظ السيارة.";
+        }
+        catch (TaskCanceledException)
+        {
+            InventoryStatusText.Text = "انتهت مهلة حفظ السيارة.";
+        }
+    }
+
     private async void RefreshVehiclesButton_Click(object sender, RoutedEventArgs e) =>
         await LoadVehiclesAsync();
 
