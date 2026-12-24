@@ -2,6 +2,7 @@ using AutoPro.Domain.Common;
 using AutoPro.Infrastructure.Identity;
 using AutoPro.Domain.Inventory;
 using AutoPro.Domain.Commerce;
+using AutoPro.Domain.Accounting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
@@ -23,6 +24,12 @@ public sealed class AutoProDbContext(DbContextOptions<AutoProDbContext> options)
     public DbSet<VehicleReservation> VehicleReservations => Set<VehicleReservation>();
     public DbSet<VehicleContract> VehicleContracts => Set<VehicleContract>();
     public DbSet<VehicleReturn> VehicleReturns => Set<VehicleReturn>();
+    public DbSet<LedgerAccount> LedgerAccounts => Set<LedgerAccount>();
+    public DbSet<Cashbox> Cashboxes => Set<Cashbox>();
+    public DbSet<JournalEntry> JournalEntries => Set<JournalEntry>();
+    public DbSet<JournalEntryLine> JournalEntryLines => Set<JournalEntryLine>();
+    public DbSet<InstallmentPlan> InstallmentPlans => Set<InstallmentPlan>();
+    public DbSet<Installment> Installments => Set<Installment>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -144,6 +151,58 @@ public sealed class AutoProDbContext(DbContextOptions<AutoProDbContext> options)
             entity.Property(x => x.ResolutionNotes).HasMaxLength(1000);
             entity.HasIndex(x => x.SaleId).IsUnique();
             entity.HasOne<Sale>().WithMany().HasForeignKey(x => x.SaleId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<LedgerAccount>(entity =>
+        {
+            entity.ToTable("LedgerAccounts"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Code).HasMaxLength(20).IsRequired();
+            entity.Property(x => x.Name).HasMaxLength(150).IsRequired();
+            entity.HasIndex(x => x.Code).IsUnique();
+            entity.HasIndex(x => new { x.Type, x.IsActive });
+        });
+        modelBuilder.Entity<Cashbox>(entity =>
+        {
+            entity.ToTable("Cashboxes"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Name).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.CurrencyCode).HasMaxLength(3).IsRequired();
+            entity.HasIndex(x => x.LedgerAccountId).IsUnique();
+            entity.HasOne<LedgerAccount>().WithMany().HasForeignKey(x => x.LedgerAccountId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<JournalEntry>(entity =>
+        {
+            entity.ToTable("JournalEntries"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Number).HasMaxLength(40).IsRequired();
+            entity.Property(x => x.Description).HasMaxLength(500).IsRequired();
+            entity.HasIndex(x => x.Number).IsUnique();
+            entity.HasIndex(x => new { x.Status, x.EntryDateUtc });
+            entity.HasMany(x => x.Lines).WithOne().HasForeignKey(x => x.JournalEntryId).OnDelete(DeleteBehavior.Cascade);
+            entity.Navigation(x => x.Lines).UsePropertyAccessMode(PropertyAccessMode.Field);
+        });
+        modelBuilder.Entity<JournalEntryLine>(entity =>
+        {
+            entity.ToTable("JournalEntryLines"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Debit).HasPrecision(18, 2);
+            entity.Property(x => x.Credit).HasPrecision(18, 2);
+            entity.Property(x => x.Memo).HasMaxLength(250);
+            entity.HasOne<LedgerAccount>().WithMany().HasForeignKey(x => x.LedgerAccountId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => x.LedgerAccountId);
+        });
+        modelBuilder.Entity<InstallmentPlan>(entity =>
+        {
+            entity.ToTable("InstallmentPlans"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
+            entity.HasIndex(x => x.InvoiceId).IsUnique();
+            entity.HasOne<Invoice>().WithMany().HasForeignKey(x => x.InvoiceId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasMany(x => x.Installments).WithOne().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<Installment>(entity =>
+        {
+            entity.ToTable("Installments"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Amount).HasPrecision(18, 2);
+            entity.Property(x => x.PaidAmount).HasPrecision(18, 2);
+            entity.HasIndex(x => new { x.PlanId, x.Sequence }).IsUnique();
+            entity.HasIndex(x => new { x.Status, x.DueAtUtc });
         });
 
         modelBuilder.Entity<AuditEntry>(entity =>

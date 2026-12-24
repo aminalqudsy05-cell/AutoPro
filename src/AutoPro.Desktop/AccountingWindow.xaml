@@ -1,0 +1,106 @@
+<Window x:Class="AutoPro.Desktop.AccountingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AUTO PRO - الحسابات والقيود والأقساط"
+        Height="760" Width="1180" MinHeight="650" MinWidth="980"
+        WindowStartupLocation="CenterOwner" FlowDirection="RightToLeft"
+        Background="{StaticResource WindowBackgroundBrush}" Loaded="AccountingWindow_Loaded">
+    <Grid Margin="22">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <TextBlock Text="الإدارة المالية والمحاسبية" FontSize="24" FontWeight="Bold"
+                   Foreground="{StaticResource PrimaryTextBrush}" Margin="0,0,0,16"/>
+        <TabControl Grid.Row="1" FontSize="14">
+            <TabItem Header="دليل الحسابات والصناديق">
+                <Grid Margin="14">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                        <TextBlock Text="إضافة حساب محاسبي" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                        <TextBox x:Name="AccountCodeBox" Height="36" Padding="8" ToolTip="رمز الحساب"/>
+                        <TextBox x:Name="AccountNameBox" Height="36" Padding="8" Margin="0,8,0,0" ToolTip="اسم الحساب"/>
+                        <ComboBox x:Name="AccountTypeBox" Height="36" Margin="0,8,0,0">
+                            <ComboBoxItem Content="أصول" Tag="1"/><ComboBoxItem Content="التزامات" Tag="2"/>
+                            <ComboBoxItem Content="حقوق ملكية" Tag="3"/><ComboBoxItem Content="إيرادات" Tag="4"/>
+                            <ComboBoxItem Content="مصروفات" Tag="5"/>
+                        </ComboBox>
+                        <Button Content="حفظ الحساب" Height="38" Margin="0,8,0,12" Click="CreateAccount_Click"
+                                Background="{StaticResource BrandBrush}" Foreground="White" BorderThickness="0"/>
+                        <DataGrid x:Name="AccountsGrid" Height="340" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="الرمز" Binding="{Binding Code}" Width="*"/>
+                                <DataGridTextColumn Header="اسم الحساب" Binding="{Binding Name}" Width="2*"/>
+                                <DataGridTextColumn Header="النوع" Binding="{Binding TypeText}" Width="*"/>
+                                <DataGridCheckBoxColumn Header="نشط" Binding="{Binding IsActive}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                        <TextBlock Text="إضافة صندوق نقدي" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                        <TextBox x:Name="CashboxNameBox" Height="36" Padding="8" ToolTip="اسم الصندوق"/>
+                        <ComboBox x:Name="CashboxAccountBox" Height="36" Margin="0,8,0,0" DisplayMemberPath="DisplayName"/>
+                        <Button Content="إنشاء الصندوق" Height="38" Margin="0,8,0,12" Click="CreateCashbox_Click"
+                                Background="{StaticResource BrandBrush}" Foreground="White" BorderThickness="0"/>
+                        <DataGrid x:Name="CashboxesGrid" Height="340" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="الصندوق" Binding="{Binding Name}" Width="*"/>
+                                <DataGridTextColumn Header="العملة" Binding="{Binding CurrencyCode}" Width="*"/>
+                                <DataGridTextColumn Header="الرصيد" Binding="{Binding Balance}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+            <TabItem Header="القيود اليومية">
+                <Grid Margin="14">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <WrapPanel Margin="0,0,0,14">
+                        <StackPanel Width="170" Margin="0,0,8,0"><TextBlock Text="رقم القيد"/><TextBox x:Name="JournalNumberBox" Height="36" Padding="8"/></StackPanel>
+                        <StackPanel Width="260" Margin="0,0,8,0"><TextBlock Text="البيان"/><TextBox x:Name="JournalDescriptionBox" Height="36" Padding="8"/></StackPanel>
+                        <StackPanel Width="210" Margin="0,0,8,0"><TextBlock Text="حساب المدين"/><ComboBox x:Name="DebitAccountBox" Height="36" DisplayMemberPath="DisplayName"/></StackPanel>
+                        <StackPanel Width="210" Margin="0,0,8,0"><TextBlock Text="حساب الدائن"/><ComboBox x:Name="CreditAccountBox" Height="36" DisplayMemberPath="DisplayName"/></StackPanel>
+                        <StackPanel Width="130" Margin="0,0,8,0"><TextBlock Text="المبلغ"/><TextBox x:Name="JournalAmountBox" Height="36" Padding="8"/></StackPanel>
+                        <StackPanel VerticalAlignment="Bottom"><Button Content="ترحيل القيد المتوازن" Height="36" Click="PostJournal_Click"
+                            Background="{StaticResource BrandBrush}" Foreground="White" BorderThickness="0"/></StackPanel>
+                    </WrapPanel>
+                    <DataGrid Grid.Row="1" x:Name="JournalGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="رقم القيد" Binding="{Binding Number}" Width="*"/>
+                            <DataGridTextColumn Header="البيان" Binding="{Binding Description}" Width="2*"/>
+                            <DataGridTextColumn Header="مدين" Binding="{Binding DebitTotal}" Width="*"/>
+                            <DataGridTextColumn Header="دائن" Binding="{Binding CreditTotal}" Width="*"/>
+                            <DataGridTextColumn Header="الحالة" Binding="{Binding StatusText}" Width="*"/>
+                            <DataGridTextColumn Header="التاريخ" Binding="{Binding EntryDateUtc}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
+            <TabItem Header="الأقساط والديون">
+                <Grid Margin="14">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <WrapPanel Margin="0,0,0,12">
+                        <StackPanel Width="300" Margin="0,0,10,0"><TextBlock Text="الفاتورة"/><ComboBox x:Name="InvoiceBox" Height="36" DisplayMemberPath="DisplayName"/></StackPanel>
+                        <StackPanel Width="120" Margin="0,0,10,0"><TextBlock Text="عدد الأقساط"/><TextBox x:Name="InstallmentCountBox" Height="36" Padding="8" Text="6"/></StackPanel>
+                        <StackPanel Width="170" Margin="0,0,10,0"><TextBlock Text="أول استحقاق"/><DatePicker x:Name="FirstDuePicker" Height="36"/></StackPanel>
+                        <StackPanel VerticalAlignment="Bottom"><Button Content="إنشاء خطة أقساط" Height="36" Click="CreatePlan_Click"
+                            Background="{StaticResource BrandBrush}" Foreground="White" BorderThickness="0"/></StackPanel>
+                    </WrapPanel>
+                    <DataGrid Grid.Row="1" x:Name="PlansGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="رقم الخطة" Binding="{Binding Id}" Width="2*"/>
+                            <DataGridTextColumn Header="الفاتورة" Binding="{Binding InvoiceId}" Width="2*"/>
+                            <DataGridTextColumn Header="الإجمالي" Binding="{Binding TotalAmount}" Width="*"/>
+                            <DataGridTextColumn Header="المدفوع" Binding="{Binding PaidAmount}" Width="*"/>
+                            <DataGridTextColumn Header="المتبقي" Binding="{Binding Balance}" Width="*"/>
+                            <DataGridTextColumn Header="الحالة" Binding="{Binding StatusText}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,10,0,0">
+                        <TextBox x:Name="InstallmentPaymentBox" Width="150" Height="36" Padding="8" ToolTip="مبلغ الدفعة"/>
+                        <Button Content="تسجيل دفعة قسط" Width="150" Height="36" Margin="8,0,0,0" Click="PayInstallment_Click"/>
+                        <Button Content="تحديث البيانات" Width="130" Height="36" Margin="8,0,0,0" Click="Refresh_Click"/>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+        </TabControl>
+        <TextBlock x:Name="AccountingStatusText" Grid.Row="2" Margin="0,12,0,0" Foreground="#667085" TextWrapping="Wrap"/>
+    </Grid>
+</Window>
