@@ -1,6 +1,7 @@
 using AutoPro.Domain.Common;
 using AutoPro.Infrastructure.Identity;
 using AutoPro.Domain.Inventory;
+using AutoPro.Domain.Commerce;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
@@ -13,6 +14,12 @@ public sealed class AutoProDbContext(DbContextOptions<AutoProDbContext> options)
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<Vehicle> Vehicles => Set<Vehicle>();
     public DbSet<VehicleImage> VehicleImages => Set<VehicleImage>();
+    public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<Supplier> Suppliers => Set<Supplier>();
+    public DbSet<Purchase> Purchases => Set<Purchase>();
+    public DbSet<Sale> Sales => Set<Sale>();
+    public DbSet<Invoice> Invoices => Set<Invoice>();
+    public DbSet<Payment> Payments => Set<Payment>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -51,6 +58,59 @@ public sealed class AutoProDbContext(DbContextOptions<AutoProDbContext> options)
             entity.HasIndex(x => x.StorageKey).IsUnique();
             entity.HasIndex(x => x.VehicleId);
             entity.HasOne<Vehicle>().WithMany().HasForeignKey(x => x.VehicleId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Customer>(entity =>
+        {
+            entity.ToTable("Customers"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Name).HasMaxLength(150).IsRequired();
+            entity.Property(x => x.Phone).HasMaxLength(30); entity.Property(x => x.Email).HasMaxLength(254);
+            entity.Property(x => x.Address).HasMaxLength(500); entity.HasIndex(x => x.Name);
+        });
+        modelBuilder.Entity<Supplier>(entity =>
+        {
+            entity.ToTable("Suppliers"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Name).HasMaxLength(150).IsRequired();
+            entity.Property(x => x.Phone).HasMaxLength(30); entity.Property(x => x.Email).HasMaxLength(254);
+            entity.Property(x => x.Address).HasMaxLength(500); entity.HasIndex(x => x.Name);
+        });
+        modelBuilder.Entity<Purchase>(entity =>
+        {
+            entity.ToTable("Purchases"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Amount).HasPrecision(18, 2);
+            entity.Property(x => x.Reference).HasMaxLength(100);
+            entity.HasOne<Supplier>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Vehicle>().WithMany().HasForeignKey(x => x.VehicleId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.Status, x.CreatedAtUtc });
+        });
+        modelBuilder.Entity<Sale>(entity =>
+        {
+            entity.ToTable("Sales"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Amount).HasPrecision(18, 2);
+            entity.Property(x => x.Notes).HasMaxLength(1000);
+            entity.HasOne<Customer>().WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Vehicle>().WithMany().HasForeignKey(x => x.VehicleId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.VehicleId, x.Status });
+            entity.HasIndex(x => new { x.Status, x.CreatedAtUtc });
+        });
+        modelBuilder.Entity<Invoice>(entity =>
+        {
+            entity.ToTable("Invoices"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Number).HasMaxLength(40).IsRequired();
+            entity.HasIndex(x => x.Number).IsUnique();
+            entity.HasIndex(x => x.SaleId).IsUnique();
+            entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
+            entity.Property(x => x.PaidAmount).HasPrecision(18, 2);
+            entity.HasOne<Sale>().WithMany().HasForeignKey(x => x.SaleId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<Payment>(entity =>
+        {
+            entity.ToTable("Payments"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Amount).HasPrecision(18, 2);
+            entity.Property(x => x.Method).HasMaxLength(40).IsRequired();
+            entity.Property(x => x.Reference).HasMaxLength(100);
+            entity.HasOne<Invoice>().WithMany().HasForeignKey(x => x.InvoiceId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.InvoiceId, x.PaidAtUtc });
         });
 
         modelBuilder.Entity<AuditEntry>(entity =>

@@ -2,7 +2,7 @@ name: Generate EF Core migrations
 
 on:
   push:
-    branches: [ phase-2-vehicle-inventory ]
+    branches: [ phase-2-vehicle-inventory, phase-3-sales-purchases ]
     paths:
       - 'src/AutoPro.Domain/**'
       - 'src/AutoPro.Infrastructure/**'
@@ -24,7 +24,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: phase-2-vehicle-inventory
+          ref: phase-3-sales-purchases
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -34,6 +34,8 @@ jobs:
         run: dotnet tool install --global dotnet-ef --version 10.0.16
       - name: Restore
         run: dotnet restore ./AutoPro.sln
+      - name: Build before migration generation
+        run: dotnet build ./AutoPro.sln --configuration Release --no-restore
       - name: Generate migration when missing
         shell: pwsh
         run: |
@@ -85,11 +87,11 @@ jobs:
           git commit -m "chore(data): commit generated EF Core migration"
           $pushed = $false
           for ($attempt = 1; $attempt -le 5; $attempt++) {
-            git fetch origin phase-2-vehicle-inventory
+            git fetch origin phase-3-sales-purchases
             if ($LASTEXITCODE -ne 0) { throw "Unable to fetch the latest phase two branch." }
-            git rebase origin/phase-2-vehicle-inventory
+            git rebase origin/phase-3-sales-purchases
             if ($LASTEXITCODE -ne 0) { throw "Unable to rebase the generated migration." }
-            git push origin HEAD:phase-2-vehicle-inventory
+            git push origin HEAD:phase-3-sales-purchases
             if ($LASTEXITCODE -eq 0) {
               $pushed = $true
               break
