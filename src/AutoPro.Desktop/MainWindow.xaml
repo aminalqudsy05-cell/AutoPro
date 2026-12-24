@@ -56,7 +56,10 @@
                                    Foreground="#667085" VerticalAlignment="Center" Margin="20,0,0,0"/>
                     </DockPanel>
                     <DockPanel Grid.Row="1" Margin="0,0,0,14">
-                        <Button Content="تحديث" Width="110" Height="38" DockPanel.Dock="Left"
+                        <Button Content="إضافة سيارة" Width="120" Height="38" DockPanel.Dock="Left"
+                                Margin="0,0,8,0" Background="{StaticResource BrandBrush}"
+                                Foreground="White" BorderThickness="0" Click="AddVehicleButton_Click"/>
+                        <Button Content="تحديث" Width="100" Height="38" DockPanel.Dock="Left"
                                 Background="{StaticResource BrandBrush}" Foreground="White"
                                 BorderThickness="0" Click="RefreshVehiclesButton_Click"/>
                         <TextBox x:Name="VehicleSearchTextBox" Height="38" Padding="10"
