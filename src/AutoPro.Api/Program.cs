@@ -779,7 +779,8 @@ commerce.MapPost("/invoices/{id:guid}/payments", async (Guid id, PaymentWriteReq
         invoice.RegisterPayment(request.Amount);
         var installmentPlan = await db.InstallmentPlans.Include(x => x.Installments)
             .FirstOrDefaultAsync(x => x.InvoiceId == invoice.Id, ct);
-        installmentPlan?.RegisterPayment(request.Amount);
+        if (installmentPlan?.Status == InstallmentPlanStatus.Active)
+            installmentPlan.RegisterPayment(request.Amount);
         var payment = new Payment(invoice.Id, request.Amount, request.Method, request.Reference);
         db.Payments.Add(payment);
         await PostAutomaticJournalAsync(db, $"AM-{payment.Id:N}", $"تحصيل دفعة فاتورة {invoice.Number}",
