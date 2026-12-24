@@ -42,7 +42,7 @@
                 </StackPanel>
                 <StackPanel Grid.Row="1" Grid.Column="1" Margin="6">
                     <TextBlock Text="الحالة" Margin="0,0,0,5"/>
-                    <ComboBox x:Name="ConditionComboBox" Height="38" SelectedIndex="1">
+                    <ComboBox x:Name="ConditionComboBox" Height="38" SelectedIndex="0">
                         <ComboBoxItem Content="مستعملة" Tag="2"/>
                         <ComboBoxItem Content="جديدة" Tag="1"/>
                     </ComboBox>
