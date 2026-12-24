@@ -8,6 +8,7 @@ using AutoPro.Domain.Common;
 using AutoPro.Domain.Commerce;
 using AutoPro.Domain.Accounting;
 using System.Data;
+using System.Threading.RateLimiting;
 using AutoPro.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
@@ -33,6 +34,20 @@ if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks();
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("auth", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+});
 builder.Services.AddDbContext<AutoProDbContext>(options => options.UseSqlServer(connectionString));
 
 builder.Services
@@ -157,6 +172,8 @@ await using (var startupScope = app.Services.CreateAsyncScope())
 
 app.UseExceptionHandler();
 app.UseHttpsRedirection();
+app.UseRouting();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -238,7 +255,8 @@ auth.MapPost("/register", async (
         role = defaultRole
     });
 })
-.AllowAnonymous();
+.AllowAnonymous()
+.RequireRateLimiting("auth");
 
 auth.MapPost("/login", async (
     LoginRequest request,
@@ -282,7 +300,8 @@ auth.MapPost("/login", async (
         user = new { user.Id, user.Email, user.DisplayName, roles }
     });
 })
-.AllowAnonymous();
+.AllowAnonymous()
+.RequireRateLimiting("auth");
 
 app.MapGet("/api/account/me", (ClaimsPrincipal principal) =>
     Results.Ok(new
