@@ -375,6 +375,10 @@ vehicles.MapPost("/", async (
             request.PurchasePrice, request.AskingPrice, vin, request.PlateNumber,
             request.Color, request.MileageKm, request.Notes);
         db.Vehicles.Add(vehicle);
+        if (vehicle.PurchasePrice > 0)
+            await PostAutomaticJournalAsync(db, $"OI-{vehicle.Id:N}", $"إثبات رصيد مخزون افتتاحي للسيارة {vehicle.Make} {vehicle.Model}",
+                cancellationToken, ("1200", vehicle.PurchasePrice, 0m, "إثبات تكلفة مخزون افتتاحي"),
+                ("3000", 0m, vehicle.PurchasePrice, "مقابل رصيد افتتاحي لحقوق الملكية"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown",
             "Create", "Vehicle", vehicle.Id.ToString(), $"VIN: {vehicle.Vin ?? "N/A"}"));
         await db.SaveChangesAsync(cancellationToken);
@@ -402,10 +406,8 @@ vehicles.MapPut("/{id:guid}", async (
     var vin = string.IsNullOrWhiteSpace(request.Vin) ? null : request.Vin.Trim().ToUpperInvariant();
     if (vin is not null && await db.Vehicles.AnyAsync(x => x.Id != id && x.Vin == vin, cancellationToken))
         return Results.Conflict(new { message = "رقم الهيكل مسجل لسيارة أخرى." });
-    if (request.PurchasePrice != vehicle.PurchasePrice &&
-        (vehicle.Status != VehicleStatus.Available ||
-         await db.Purchases.AnyAsync(x => x.VehicleId == id && x.Status == PurchaseStatus.Received, cancellationToken)))
-        return Results.Conflict(new { message = "لا يمكن تعديل تكلفة شراء سيارة لها حركة شراء مستلمة أو خرجت من المخزون؛ استخدم قيد تسوية معتمد." });
+    if (request.PurchasePrice != vehicle.PurchasePrice)
+        return Results.Conflict(new { message = "تكلفة الاقتناء لا تُعدّل من شاشة بيانات السيارة حتى لا تختل القيود؛ سجّلها عند الإنشاء أو عبر استلام المشتريات." });
 
     try
     {
@@ -640,9 +642,9 @@ commerce.MapPost("/purchases", async (PurchaseWriteRequest request, AutoProDbCon
     var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == request.VehicleId, ct);
     if (vehicle is null)
         return Results.ValidationProblem(new Dictionary<string, string[]> { ["vehicle"] = ["السيارة غير موجودة."] });
-    if (vehicle.Status != VehicleStatus.Available ||
+    if (vehicle.Status != VehicleStatus.Available || vehicle.PurchasePrice > 0 ||
         await db.Purchases.AnyAsync(x => x.VehicleId == request.VehicleId && x.Status == PurchaseStatus.Received, ct))
-        return Results.Conflict(new { message = "لا يمكن إنشاء شراء لسيارة غير متاحة أو سبق استلام شرائها." });
+        return Results.Conflict(new { message = "لا يمكن إنشاء شراء لسيارة غير متاحة أو لها تكلفة اقتناء مسجلة مسبقاً؛ أنشئ السيارة بتكلفة صفر ثم سجّل شراء المورد." });
     try
     {
         var purchase = new Purchase(request.SupplierId, request.VehicleId, request.Amount, request.Reference);
