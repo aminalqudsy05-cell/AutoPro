@@ -55,4 +55,6 @@ jobs:
             exit 0
           }
           git commit -m "chore(data): commit generated EF Core migration"
+          git fetch origin phase-2-vehicle-inventory
+          git rebase origin/phase-2-vehicle-inventory
           git push origin HEAD:phase-2-vehicle-inventory
