@@ -1,0 +1,39 @@
+<Window x:Class="AutoPro.Desktop.ReportsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="التقارير والإحصائيات - AUTO PRO" Height="720" Width="1120"
+        MinHeight="560" MinWidth="850" WindowStartupLocation="CenterOwner"
+        FlowDirection="RightToLeft" Background="#F4F6F8">
+    <Grid Margin="22">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <StackPanel Grid.Row="0">
+            <TextBlock Text="التقارير والإحصائيات" FontSize="25" FontWeight="Bold" Foreground="#173B35"/>
+            <TextBlock Text="تقارير المخزون والمبيعات والمشتريات والحسابات للفترة المحددة" Foreground="#667085" Margin="0,5,0,14"/>
+        </StackPanel>
+        <DockPanel Grid.Row="1" Margin="0,0,0,12">
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                <TextBlock Text="من تاريخ" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <DatePicker x:Name="FromDatePicker" Width="145" SelectedDateFormat="Short"/>
+                <TextBlock Text="إلى تاريخ" VerticalAlignment="Center" Margin="14,0,8,0"/>
+                <DatePicker x:Name="ToDatePicker" Width="145" SelectedDateFormat="Short"/>
+            </StackPanel>
+            <WrapPanel HorizontalAlignment="Left">
+                <Button Content="ملخص" Click="Summary_Click" Margin="4" Padding="14,7"/>
+                <Button Content="المبيعات" Click="Sales_Click" Margin="4" Padding="14,7"/>
+                <Button Content="المشتريات" Click="Purchases_Click" Margin="4" Padding="14,7"/>
+                <Button Content="المخزون" Click="Inventory_Click" Margin="4" Padding="14,7"/>
+                <Button Content="دفتر الأستاذ" Click="Ledger_Click" Margin="4" Padding="14,7"/>
+            </WrapPanel>
+        </DockPanel>
+        <DataGrid x:Name="ReportGrid" Grid.Row="2" AutoGenerateColumns="True" IsReadOnly="True"
+                  CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                  RowHeight="34" FontSize="13" Background="White"/>
+        <DockPanel Grid.Row="3" Margin="0,12,0,0">
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="#667085"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                <Button Content="تصدير CSV (Excel)" Click="ExportCsv_Click" Padding="14,8" Margin="4"/>
+                <Button Content="طباعة / حفظ PDF" Click="Print_Click" Padding="14,8" Margin="4"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>
