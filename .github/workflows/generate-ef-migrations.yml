@@ -61,6 +61,17 @@ jobs:
             exit 0
           }
           git commit -m "chore(data): commit generated EF Core migration"
-          git fetch origin phase-2-vehicle-inventory
-          git rebase origin/phase-2-vehicle-inventory
-          git push origin HEAD:phase-2-vehicle-inventory
+          $pushed = $false
+          for ($attempt = 1; $attempt -le 5; $attempt++) {
+            git fetch origin phase-2-vehicle-inventory
+            if ($LASTEXITCODE -ne 0) { throw "Unable to fetch the latest phase two branch." }
+            git rebase origin/phase-2-vehicle-inventory
+            if ($LASTEXITCODE -ne 0) { throw "Unable to rebase the generated migration." }
+            git push origin HEAD:phase-2-vehicle-inventory
+            if ($LASTEXITCODE -eq 0) {
+              $pushed = $true
+              break
+            }
+            Write-Host "Branch changed during push attempt $attempt; retrying with the latest head."
+          }
+          if (-not $pushed) { throw "Unable to push the generated migration after five attempts." }
