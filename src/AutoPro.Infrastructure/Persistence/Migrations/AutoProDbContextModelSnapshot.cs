@@ -361,7 +361,9 @@ namespace AutoPro.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("SupplierId");
 
-                    b.HasIndex("VehicleId");
+                    b.HasIndex("VehicleId")
+                        .IsUnique()
+                        .HasFilter("[Status] = 2");
 
                     b.HasIndex("Status", "CreatedAtUtc");
 
