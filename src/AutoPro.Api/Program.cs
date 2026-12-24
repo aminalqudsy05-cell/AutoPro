@@ -66,17 +66,10 @@ builder.Services
     });
 builder.Services.AddAuthorization();
 
-builder.Services.AddCors(options =>
-{
-    options.AddPolicy("DesktopClients", policy =>
-        policy.AllowAnyHeader().AllowAnyMethod().SetIsOriginAllowed(_ => true));
-});
-
 var app = builder.Build();
 
 app.UseExceptionHandler();
 app.UseHttpsRedirection();
-app.UseCors("DesktopClients");
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -143,7 +136,13 @@ auth.MapPost("/register", async (
         }
     }
 
-    await userManager.AddToRoleAsync(user, defaultRole);
+    var roleAssignment = await userManager.AddToRoleAsync(user, defaultRole);
+    if (!roleAssignment.Succeeded)
+    {
+        await userManager.DeleteAsync(user);
+        return Results.Problem("تعذر إسناد دور المستخدم الافتراضي.");
+    }
+
     return Results.Created($"/api/users/{user.Id}", new
     {
         user.Id,
