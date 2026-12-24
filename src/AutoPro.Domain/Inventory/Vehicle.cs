@@ -97,6 +97,14 @@ public sealed class Vehicle
         UpdatedAtUtc = DateTime.UtcNow;
     }
 
+    public void RecordPurchasePrice(decimal purchasePrice)
+    {
+        if (purchasePrice <= 0) throw new ArgumentOutOfRangeException(nameof(purchasePrice));
+        if (Status != VehicleStatus.Available) throw new InvalidOperationException("Only available vehicles can have a new purchase recorded.");
+        PurchasePrice = decimal.Round(purchasePrice, 2);
+        UpdatedAtUtc = DateTime.UtcNow;
+    }
+
     public void ChangeStatus(VehicleStatus status)
     {
         if (!Enum.IsDefined(status)) throw new ArgumentOutOfRangeException(nameof(status));
