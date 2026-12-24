@@ -630,7 +630,7 @@ commerce.MapPost("/sales/{id:guid}/confirm", async (Guid id, AutoProDbContext db
     db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Confirm", "Sale", sale.Id.ToString(), invoice.Number));
     await db.SaveChangesAsync(ct);
     await tx.CommitAsync(ct);
-    return Results.Ok(new { sale.Id, sale.Status, invoice.Id, invoice.Number, invoice.TotalAmount, invoice.Status });
+    return Results.Ok(new { saleId = sale.Id, saleStatus = sale.Status, invoiceId = invoice.Id, invoice.Number, invoice.TotalAmount, invoiceStatus = invoice.Status });
 }).RequireAuthorization("InventoryWrite");
 
 commerce.MapGet("/invoices", async (AutoProDbContext db, CancellationToken ct) =>
