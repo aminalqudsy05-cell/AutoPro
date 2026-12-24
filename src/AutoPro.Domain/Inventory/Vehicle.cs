@@ -108,6 +108,19 @@ public sealed class Vehicle
     public void ChangeStatus(VehicleStatus status)
     {
         if (!Enum.IsDefined(status)) throw new ArgumentOutOfRangeException(nameof(status));
+        if (Status == status) return;
+
+        var allowed = Status switch
+        {
+            VehicleStatus.Available => status is VehicleStatus.Reserved or VehicleStatus.Sold or VehicleStatus.Maintenance,
+            VehicleStatus.Reserved => status is VehicleStatus.Available or VehicleStatus.Sold or VehicleStatus.Maintenance,
+            VehicleStatus.Sold => status == VehicleStatus.Maintenance,
+            VehicleStatus.Maintenance => status == VehicleStatus.Available,
+            _ => false
+        };
+        if (!allowed)
+            throw new InvalidOperationException($"Vehicle status transition from '{Status}' to '{status}' is not allowed.");
+
         Status = status;
         UpdatedAtUtc = DateTime.UtcNow;
     }
