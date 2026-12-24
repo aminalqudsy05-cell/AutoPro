@@ -61,7 +61,7 @@ public partial class LifecycleWindow : Window
             ContractStatusText(x.Status), x.SignedAtUtc)).ToList();
 
         var returns = await _http.GetFromJsonAsync<List<ReturnDto>>(new Uri(_apiUri, "/api/returns")) ?? [];
-        ReturnsGrid.ItemsSource = returns.Select(x => new ReturnRow(x.Id, x.SaleId, x.RefundAmount,
+        ReturnsGrid.ItemsSource = returns.Select(x => new ReturnRow(x.Id, x.SaleId, x.RefundAmount, x.RetainedAmount,
             x.Reason, ReturnStatusText(x.Status))).ToList();
     }
 
@@ -184,12 +184,12 @@ public partial class LifecycleWindow : Window
     { public string DisplayName => $"{Id.ToString()[..8]} - {Amount:N2}"; }
     private sealed record ReservationDto(Guid Id, Guid CustomerId, Guid VehicleId, DateTime ExpiresAtUtc, decimal DepositAmount, int Status);
     private sealed record ContractDto(Guid Id, Guid SaleId, string Number, int Status, DateTime? SignedAtUtc);
-    private sealed record ReturnDto(Guid Id, Guid SaleId, decimal RefundAmount, string Reason, int Status);
+    private sealed record ReturnDto(Guid Id, Guid SaleId, decimal RefundAmount, decimal RetainedAmount, string Reason, int Status);
     private sealed record ReservationRequest(Guid CustomerId, Guid VehicleId, DateTime ExpiresAtUtc, decimal DepositAmount, string? Notes);
     private sealed record CompleteSaleRequest(decimal Amount, string? Notes);
     private sealed record ContractRequest(Guid SaleId, string Number, string Terms);
     private sealed record ReturnRequest(Guid SaleId, decimal RefundAmount, string Reason);
     private sealed record ReservationRow(Guid Id, string CustomerName, string VehicleName, DateTime ExpiresAtUtc, decimal DepositAmount, string StatusText);
     private sealed record ContractRow(Guid Id, Guid SaleId, string Number, string StatusText, DateTime? SignedAtUtc);
-    private sealed record ReturnRow(Guid Id, Guid SaleId, decimal RefundAmount, string Reason, string StatusText);
+    private sealed record ReturnRow(Guid Id, Guid SaleId, decimal RefundAmount, decimal RetainedAmount, string Reason, string StatusText);
 }
