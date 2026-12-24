@@ -133,9 +133,10 @@ public sealed class Invoice
     }
     public void RegisterPayment(decimal amount)
     {
-        if (amount <= 0) throw new ArgumentOutOfRangeException(nameof(amount));
-        if (amount > TotalAmount - PaidAmount) throw new InvalidOperationException("Payment exceeds the invoice balance.");
-        PaidAmount = decimal.Round(PaidAmount + decimal.Round(amount, 2, MidpointRounding.AwayFromZero), 2, MidpointRounding.AwayFromZero);
+        var normalizedAmount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
+        if (normalizedAmount <= 0) throw new ArgumentOutOfRangeException(nameof(amount), "Payment must be at least 0.01.");
+        if (normalizedAmount > TotalAmount - PaidAmount) throw new InvalidOperationException("Payment exceeds the invoice balance.");
+        PaidAmount = decimal.Round(PaidAmount + normalizedAmount, 2, MidpointRounding.AwayFromZero);
         Status = PaidAmount == TotalAmount ? InvoiceStatus.Paid : InvoiceStatus.PartiallyPaid;
     }
 
