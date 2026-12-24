@@ -274,6 +274,8 @@ app.MapGet("/api/account/me", (ClaimsPrincipal principal) =>
     .RequireAuthorization();
 
 
+var imageStorageRoot = builder.Configuration["VehicleImages:StoragePath"]
+    ?? Path.Combine(app.Environment.ContentRootPath, "App_Data", "vehicle-images");
 var vehicles = app.MapGroup("/api/vehicles").WithTags("Vehicle inventory").RequireAuthorization();
 
 vehicles.MapGet("/", async (
@@ -402,6 +404,128 @@ vehicles.MapPatch("/{id:guid}/status", async (
     }
 }).RequireAuthorization("InventoryWrite");
 
+
+vehicles.MapGet("/{id:guid}/images", async (
+    Guid id,
+    AutoProDbContext db,
+    CancellationToken cancellationToken) =>
+{
+    if (!await db.Vehicles.AnyAsync(x => x.Id == id, cancellationToken))
+        return Results.NotFound();
+
+    var images = await db.VehicleImages.AsNoTracking()
+        .Where(x => x.VehicleId == id)
+        .OrderByDescending(x => x.CreatedAtUtc)
+        .Select(x => new VehicleImageResponse(x.Id, x.FileName, x.ContentType, x.SizeBytes, x.CreatedAtUtc))
+        .ToListAsync(cancellationToken);
+    return Results.Ok(images);
+});
+
+vehicles.MapGet("/{id:guid}/images/{imageId:guid}", async (
+    Guid id,
+    Guid imageId,
+    AutoProDbContext db) =>
+{
+    var image = await db.VehicleImages.AsNoTracking()
+        .FirstOrDefaultAsync(x => x.Id == imageId && x.VehicleId == id);
+    if (image is null) return Results.NotFound();
+
+    var path = Path.Combine(imageStorageRoot, image.StorageKey);
+    if (!File.Exists(path)) return Results.NotFound();
+    return Results.File(path, image.ContentType, enableRangeProcessing: true);
+});
+
+vehicles.MapPost("/{id:guid}/images", async (
+    Guid id,
+    IFormFile file,
+    AutoProDbContext db,
+    ClaimsPrincipal principal,
+    CancellationToken cancellationToken) =>
+{
+    if (file is null || file.Length <= 0 || file.Length > 10 * 1024 * 1024)
+        return Results.BadRequest(new { message = "حجم الصورة يجب أن يكون بين 1 بايت و10 ميجابايت." });
+
+    var extension = file.ContentType switch
+    {
+        "image/jpeg" => ".jpg",
+        "image/png" => ".png",
+        "image/webp" => ".webp",
+        _ => null
+    };
+    if (extension is null)
+        return Results.BadRequest(new { message = "الصيغ المدعومة هي JPEG وPNG وWebP فقط." });
+
+    var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+    if (vehicle is null) return Results.NotFound();
+
+    await using var input = file.OpenReadStream();
+    var header = new byte[12];
+    var headerLength = await input.ReadAsync(header.AsMemory(0, header.Length), cancellationToken);
+    if (!IsSupportedImageSignature(header, headerLength, file.ContentType))
+        return Results.BadRequest(new { message = "محتوى الملف لا يطابق نوع الصورة المعلن." });
+
+    input.Position = 0;
+    Directory.CreateDirectory(imageStorageRoot);
+    var storageKey = $"{Guid.NewGuid():N}{extension}";
+    var fullPath = Path.Combine(imageStorageRoot, storageKey);
+
+    try
+    {
+        await using (var output = new FileStream(fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            await input.CopyToAsync(output, cancellationToken);
+
+        var image = new VehicleImage(vehicle.Id, file.FileName, file.ContentType, storageKey, file.Length);
+        db.VehicleImages.Add(image);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown",
+            "UploadImage", "Vehicle", vehicle.Id.ToString(), storageKey));
+        await db.SaveChangesAsync(cancellationToken);
+
+        return Results.Created($"/api/vehicles/{id}/images/{image.Id}",
+            new VehicleImageResponse(image.Id, image.FileName, image.ContentType, image.SizeBytes, image.CreatedAtUtc));
+    }
+    catch
+    {
+        if (File.Exists(fullPath)) File.Delete(fullPath);
+        throw;
+    }
+})
+.DisableAntiforgery()
+.RequireAuthorization("InventoryWrite");
+
+vehicles.MapDelete("/{id:guid}/images/{imageId:guid}", async (
+    Guid id,
+    Guid imageId,
+    AutoProDbContext db,
+    ClaimsPrincipal principal,
+    CancellationToken cancellationToken) =>
+{
+    var image = await db.VehicleImages.FirstOrDefaultAsync(x => x.Id == imageId && x.VehicleId == id, cancellationToken);
+    if (image is null) return Results.NotFound();
+
+    var storageKey = image.StorageKey;
+    db.VehicleImages.Remove(image);
+    db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown",
+        "DeleteImage", "Vehicle", id.ToString(), storageKey));
+    await db.SaveChangesAsync(cancellationToken);
+
+    var path = Path.Combine(imageStorageRoot, storageKey);
+    if (File.Exists(path)) File.Delete(path);
+    return Results.NoContent();
+})
+.RequireAuthorization("InventoryWrite");
+
+static bool IsSupportedImageSignature(byte[] header, int length, string contentType)
+{
+    if (contentType == "image/jpeg")
+        return length >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF;
+    if (contentType == "image/png")
+        return length >= 8 && header.AsSpan(0, 8).SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+    if (contentType == "image/webp")
+        return length >= 12 && header.AsSpan(0, 4).SequenceEqual("RIFF"u8) &&
+               header.AsSpan(8, 4).SequenceEqual("WEBP"u8);
+    return false;
+}
+
 static VehicleResponse ToVehicleResponse(Vehicle x) =>
     new(x.Id, x.Make, x.Model, x.ModelYear, x.Vin, x.PlateNumber, x.Color,
         x.MileageKm, x.Condition, x.Status, x.PurchasePrice, x.AskingPrice,
@@ -444,3 +568,5 @@ public sealed record VehicleResponse(
     string? Notes,
     DateTime CreatedAtUtc,
     DateTime UpdatedAtUtc);
+
+public sealed record VehicleImageResponse(Guid Id, string FileName, string ContentType, long SizeBytes, DateTime CreatedAtUtc);
