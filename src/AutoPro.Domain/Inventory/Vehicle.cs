@@ -87,8 +87,8 @@ public sealed class Vehicle
         Model = model.Trim();
         ModelYear = modelYear;
         Condition = condition;
-        PurchasePrice = decimal.Round(purchasePrice, 2);
-        AskingPrice = decimal.Round(askingPrice, 2);
+        PurchasePrice = decimal.Round(purchasePrice, 2, MidpointRounding.AwayFromZero);
+        AskingPrice = decimal.Round(askingPrice, 2, MidpointRounding.AwayFromZero);
         Vin = normalizedVin;
         PlateNumber = string.IsNullOrWhiteSpace(plateNumber) ? null : plateNumber.Trim();
         Color = string.IsNullOrWhiteSpace(color) ? null : color.Trim();
@@ -101,7 +101,7 @@ public sealed class Vehicle
     {
         if (purchasePrice <= 0) throw new ArgumentOutOfRangeException(nameof(purchasePrice));
         if (Status != VehicleStatus.Available) throw new InvalidOperationException("Only available vehicles can have a new purchase recorded.");
-        PurchasePrice = decimal.Round(purchasePrice, 2);
+        PurchasePrice = decimal.Round(purchasePrice, 2, MidpointRounding.AwayFromZero);
         UpdatedAtUtc = DateTime.UtcNow;
     }
 
