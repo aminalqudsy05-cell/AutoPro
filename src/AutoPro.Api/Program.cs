@@ -66,7 +66,10 @@ builder.Services
             RoleClaimType = ClaimTypes.Role
         };
     });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("InventoryWrite", policy => policy.RequireRole("Admin", "Manager"));
+});
 
 var app = builder.Build();
 
@@ -341,7 +344,7 @@ vehicles.MapPost("/", async (
     {
         return Results.Conflict(new { message = "تعذر حفظ السيارة؛ تحقق من عدم تكرار رقم الهيكل." });
     }
-}).WithName("CreateVehicle");
+}).RequireAuthorization("InventoryWrite").WithName("CreateVehicle");
 
 vehicles.MapPut("/{id:guid}", async (
     Guid id,
@@ -374,7 +377,7 @@ vehicles.MapPut("/{id:guid}", async (
     {
         return Results.Conflict(new { message = "تعذر تحديث السيارة؛ تحقق من عدم تكرار رقم الهيكل." });
     }
-});
+}).RequireAuthorization("InventoryWrite");
 
 vehicles.MapPatch("/{id:guid}/status", async (
     Guid id,
@@ -397,7 +400,7 @@ vehicles.MapPatch("/{id:guid}/status", async (
     {
         return Results.BadRequest(new { message = "حالة السيارة غير صحيحة." });
     }
-});
+}).RequireAuthorization("InventoryWrite");
 
 static VehicleResponse ToVehicleResponse(Vehicle x) =>
     new(x.Id, x.Make, x.Model, x.ModelYear, x.Vin, x.PlateNumber, x.Color,
