@@ -1153,11 +1153,13 @@ accounting.MapPost("/journal-entries", async (JournalEntryWriteRequest request, 
 }).RequireAuthorization("InventoryWrite");
 
 accounting.MapGet("/installment-plans", async (AutoProDbContext db, CancellationToken ct) =>
-    Results.Ok(await db.InstallmentPlans.AsNoTracking().Include(x => x.Installments)
-        .OrderByDescending(x => x.CreatedAtUtc)
-        .Select(x => new { x.Id, x.InvoiceId, x.TotalAmount, x.Status, paidAmount = x.Installments.Sum(i => i.PaidAmount),
-            balance = x.TotalAmount - x.Installments.Sum(i => i.PaidAmount),
-            installments = x.Installments.OrderBy(i => i.Sequence).Select(i => new { i.Id, i.Sequence, i.DueAtUtc, i.Amount, i.PaidAmount, i.Status }) }).ToListAsync(ct)));
+    Results.Ok(await (from plan in db.InstallmentPlans.AsNoTracking()
+        join invoice in db.Invoices.AsNoTracking() on plan.InvoiceId equals invoice.Id
+        orderby plan.CreatedAtUtc descending
+        select new { plan.Id, plan.InvoiceId, plan.TotalAmount, plan.Status,
+            paidAmount = plan.Installments.Sum(i => i.PaidAmount),
+            balance = invoice.Status == InvoiceStatus.Refunded ? 0m : plan.TotalAmount - plan.Installments.Sum(i => i.PaidAmount),
+            installments = plan.Installments.OrderBy(i => i.Sequence).Select(i => new { i.Id, i.Sequence, i.DueAtUtc, i.Amount, i.PaidAmount, i.Status }) }).ToListAsync(ct)));
 
 accounting.MapPost("/invoices/{id:guid}/installment-plans", async (Guid id, InstallmentPlanWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
 {
