@@ -52,6 +52,41 @@ public sealed class CommerceEntityTests
     }
 
     [Fact]
+    public void Reservation_MustBeConfirmedBeforeCompletion()
+    {
+        var reservation = new VehicleReservation(Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow.AddDays(2));
+        Assert.Throws<InvalidOperationException>(() => reservation.Complete());
+        reservation.Confirm();
+        reservation.Complete();
+        Assert.Equal(ReservationStatus.Completed, reservation.Status);
+    }
+
+    [Fact]
+    public void Reservation_CannotHaveExpiryBeyondNinetyDays()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new VehicleReservation(Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow.AddDays(91)));
+    }
+
+    [Fact]
+    public void Contract_CanOnlyBeSignedOnce()
+    {
+        var contract = new VehicleContract(Guid.NewGuid(), "CTR-0001", "Terms and conditions");
+        contract.Sign();
+        Assert.Equal(ContractStatus.Signed, contract.Status);
+        Assert.Throws<InvalidOperationException>(() => contract.Sign());
+    }
+
+    [Fact]
+    public void Return_CanOnlyBeResolvedOnce()
+    {
+        var vehicleReturn = new VehicleReturn(Guid.NewGuid(), 500m, "Customer return request");
+        vehicleReturn.Approve("Inspected");
+        Assert.Equal(VehicleReturnStatus.Approved, vehicleReturn.Status);
+        Assert.Throws<InvalidOperationException>(() => vehicleReturn.Reject());
+    }
+
+    [Fact]
     public void Customer_RequiresName()
     {
         Assert.Throws<ArgumentException>(() => new Customer(" "));
