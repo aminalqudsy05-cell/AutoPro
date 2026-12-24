@@ -1,4 +1,5 @@
-using System.Net.Http;
+using System.Collections.ObjectModel;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Windows;
@@ -12,11 +13,15 @@ public partial class MainWindow : Window
         Timeout = TimeSpan.FromSeconds(20)
     };
 
+    private readonly ObservableCollection<VehicleRow> _vehicles = [];
+    private Uri? _apiUri;
+
     public string? AccessToken { get; private set; }
 
     public MainWindow()
     {
         InitializeComponent();
+        VehiclesGrid.ItemsSource = _vehicles;
     }
 
     private async void LoginButton_Click(object sender, RoutedEventArgs e)
@@ -71,10 +76,15 @@ public partial class MainWindow : Window
             }
 
             AccessToken = tokenElement.GetString();
+            _apiUri = apiUri;
+            Http.DefaultRequestHeaders.Authorization =
+                new AuthenticationHeaderValue("Bearer", AccessToken);
+
             var displayName = root.GetProperty("user").GetProperty("displayName").GetString();
             WelcomeText.Text = $"مرحباً، {displayName}";
             LoginPanel.Visibility = Visibility.Collapsed;
             SignedInPanel.Visibility = Visibility.Visible;
+            await LoadVehiclesAsync();
         }
         catch (HttpRequestException)
         {
@@ -95,6 +105,72 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void RefreshVehiclesButton_Click(object sender, RoutedEventArgs e) =>
+        await LoadVehiclesAsync();
+
+    private async void SearchVehiclesButton_Click(object sender, RoutedEventArgs e) =>
+        await LoadVehiclesAsync(VehicleSearchTextBox.Text.Trim());
+
+    private async Task LoadVehiclesAsync(string? search = null)
+    {
+        if (_apiUri is null || string.IsNullOrWhiteSpace(AccessToken))
+            return;
+
+        InventoryStatusText.Text = "جارٍ تحميل السيارات...";
+        try
+        {
+            var query = "/api/vehicles?page=1&pageSize=100";
+            if (!string.IsNullOrWhiteSpace(search))
+                query += $"&search={Uri.EscapeDataString(search)}";
+
+            using var response = await Http.GetAsync(new Uri(_apiUri, query));
+            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            {
+                InventoryStatusText.Text = "انتهت صلاحية الجلسة. يرجى تسجيل الدخول مرة أخرى.";
+                return;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                InventoryStatusText.Text = $"تعذر تحميل المخزون. رمز الاستجابة: {(int)response.StatusCode}.";
+                return;
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            var result = await JsonSerializer.DeserializeAsync<VehicleListResponse>(
+                stream, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+            _vehicles.Clear();
+            foreach (var vehicle in result?.Items ?? [])
+                _vehicles.Add(new VehicleRow(
+                    vehicle.Make, vehicle.Model, vehicle.ModelYear, vehicle.Vin,
+                    StatusArabic(vehicle.Status), vehicle.AskingPrice.ToString("N2")));
+
+            InventoryStatusText.Text = $"عدد السيارات المعروضة: {_vehicles.Count}";
+        }
+        catch (HttpRequestException)
+        {
+            InventoryStatusText.Text = "تعذر الاتصال بالخادم أثناء تحميل المخزون.";
+        }
+        catch (TaskCanceledException)
+        {
+            InventoryStatusText.Text = "انتهت مهلة تحميل المخزون.";
+        }
+        catch (JsonException)
+        {
+            InventoryStatusText.Text = "استجابة المخزون غير متوافقة مع إصدار التطبيق.";
+        }
+    }
+
+    private static string StatusArabic(int status) => status switch
+    {
+        1 => "متاحة",
+        2 => "محجوزة",
+        3 => "مباعة",
+        4 => "صيانة",
+        _ => "غير معروفة"
+    };
+
     private void ShowStatus(string message, bool isError)
     {
         StatusText.Text = message;
@@ -104,4 +180,7 @@ public partial class MainWindow : Window
     }
 
     private sealed record LoginPayload(string Email, string Password);
+    private sealed record VehicleListResponse(List<VehicleApiItem> Items, int Page, int PageSize, int TotalCount);
+    private sealed record VehicleApiItem(string Make, string Model, int ModelYear, string? Vin, int Status, decimal AskingPrice);
+    private sealed record VehicleRow(string Make, string Model, int ModelYear, string? Vin, string StatusText, string AskingPrice);
 }
