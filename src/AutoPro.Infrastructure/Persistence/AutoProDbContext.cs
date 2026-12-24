@@ -92,6 +92,7 @@ public sealed class AutoProDbContext(DbContextOptions<AutoProDbContext> options)
             entity.HasOne<Supplier>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<Vehicle>().WithMany().HasForeignKey(x => x.VehicleId).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => new { x.Status, x.CreatedAtUtc });
+            entity.HasIndex(x => x.VehicleId).IsUnique().HasFilter("[Status] = 2");
         });
         modelBuilder.Entity<Sale>(entity =>
         {
