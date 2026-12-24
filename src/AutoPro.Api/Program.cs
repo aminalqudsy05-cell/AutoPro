@@ -635,6 +635,60 @@ commerce.MapPost("/suppliers", async (SupplierWriteRequest request, AutoProDbCon
     catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
 }).RequireAuthorization("InventoryWrite");
 
+commerce.MapGet("/suppliers/balances", async (AutoProDbContext db, CancellationToken ct) =>
+{
+    var rows = await db.Suppliers.AsNoTracking().OrderBy(x => x.Name)
+        .Select(s => new
+        {
+            s.Id, s.Name, s.Phone,
+            totalPurchases = db.Purchases.Where(p => p.SupplierId == s.Id && p.Status == PurchaseStatus.Received).Sum(p => (decimal?)p.Amount) ?? 0m,
+            totalPaid = db.SupplierPayments.Where(p => p.SupplierId == s.Id).Sum(p => (decimal?)p.Amount) ?? 0m
+        }).ToListAsync(ct);
+    return Results.Ok(rows.Select(x => new { x.Id, x.Name, x.Phone, x.totalPurchases, x.totalPaid, balance = x.totalPurchases - x.totalPaid }));
+});
+
+commerce.MapGet("/suppliers/{id:guid}/payments", async (Guid id, AutoProDbContext db, CancellationToken ct) =>
+{
+    if (!await db.Suppliers.AnyAsync(x => x.Id == id, ct)) return Results.NotFound();
+    var payments = await db.SupplierPayments.AsNoTracking().Where(x => x.SupplierId == id)
+        .OrderByDescending(x => x.PaidAtUtc)
+        .Select(x => new { x.Id, x.Amount, x.Method, x.Reference, x.PaidAtUtc }).ToListAsync(ct);
+    return Results.Ok(payments);
+});
+
+commerce.MapPost("/suppliers/{id:guid}/payments", async (
+    Guid id, SupplierPaymentWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+    var supplier = await db.Suppliers.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (supplier is null) return Results.NotFound();
+    var totalPurchases = await db.Purchases.Where(x => x.SupplierId == id && x.Status == PurchaseStatus.Received)
+        .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+    var totalPaid = await db.SupplierPayments.Where(x => x.SupplierId == id)
+        .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+    try
+    {
+        var payment = new SupplierPayment(id, request.Amount, request.Method, request.Reference);
+        var balance = decimal.Round(totalPurchases - totalPaid, 2, MidpointRounding.AwayFromZero);
+        if (payment.Amount > balance)
+            return Results.Conflict(new { message = "مبلغ السداد يتجاوز المستحق المتبقي للمورد.", balance });
+        db.SupplierPayments.Add(payment);
+        await PostAutomaticJournalAsync(db, $"SP-{payment.Id:N}", $"سداد مستحقات المورد {supplier.Name}", ct,
+            ("2000", payment.Amount, 0m, "تخفيض ذمم المورد"),
+            ("1000", 0m, payment.Amount, $"سداد بواسطة {payment.Method}"));
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "SupplierPayment", "Supplier", id.ToString(),
+            $"Payment {payment.Amount}; method {payment.Method}; reference {payment.Reference}"));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Results.Created($"/api/suppliers/{id}/payments/{payment.Id}",
+            new { payment.Id, payment.SupplierId, payment.Amount, payment.Method, payment.Reference, payment.PaidAtUtc,
+                balance = balance - payment.Amount });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+    catch (DbUpdateException) { return Results.Conflict(new { message = "تعذر حفظ سداد المورد أو تسجيل القيد المحاسبي." }); }
+}).RequireAuthorization("InventoryWrite");
+
 commerce.MapGet("/purchases", async (AutoProDbContext db, CancellationToken ct) =>
     Results.Ok(await db.Purchases.AsNoTracking().OrderByDescending(x => x.CreatedAtUtc)
         .Select(x => new { x.Id, x.SupplierId, x.VehicleId, x.Amount, x.Reference, x.Status, x.CreatedAtUtc, x.ReceivedAtUtc }).ToListAsync(ct)));
@@ -1411,7 +1465,7 @@ public sealed record VehicleResponse(
 public sealed record VehicleImageResponse(Guid Id, string FileName, string ContentType, long SizeBytes, DateTime CreatedAtUtc);
 
 public sealed record CustomerWriteRequest(string Name, string? Phone, string? Email, string? Address);
-public sealed record SupplierWriteRequest(string Name, string? Phone, string? Email, string? Address);
+public sealed record SupplierWriteRequest(string Name, string? Phone, string? Email, string? Address);\npublic sealed record SupplierPaymentWriteRequest(decimal Amount, string Method, string? Reference);
 public sealed record PurchaseWriteRequest(Guid SupplierId, Guid VehicleId, decimal Amount, string? Reference);
 public sealed record SaleWriteRequest(Guid VehicleId, decimal Amount, Guid? CustomerId, string? Notes);
 public sealed record PaymentWriteRequest(decimal Amount, string Method, string? Reference);
