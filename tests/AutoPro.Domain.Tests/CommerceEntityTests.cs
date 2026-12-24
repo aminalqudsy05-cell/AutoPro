@@ -111,6 +111,13 @@ public sealed class CommerceEntityTests
     }
 
     [Fact]
+    public void Reservation_RejectsDepositsThatRoundToZero()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new VehicleReservation(Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow.AddDays(2), 0.004m));
+    }
+
+    [Fact]
     public void PurchaseAndSale_RejectAmountsBelowTheSmallestCurrencyUnit()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new Purchase(Guid.NewGuid(), Guid.NewGuid(), 0.004m));
