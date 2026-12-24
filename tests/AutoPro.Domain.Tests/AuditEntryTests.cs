@@ -1,4 +1,5 @@
 using AutoPro.Domain.Common;
+using Xunit;
 
 namespace AutoPro.Domain.Tests;
 
