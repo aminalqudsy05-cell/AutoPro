@@ -117,6 +117,10 @@ await using (var startupScope = app.Services.CreateAsyncScope())
                 throw new InvalidOperationException("Bootstrap administrator creation failed: " +
                     string.Join("; ", createResult.Errors.Select(error => error.Description)));
         }
+        else if (!await userManager.CheckPasswordAsync(admin, bootstrapPassword))
+        {
+            throw new InvalidOperationException("The configured bootstrap password does not match the existing account.");
+        }
 
         if (!await userManager.IsInRoleAsync(admin, "Admin"))
         {
