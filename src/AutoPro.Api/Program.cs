@@ -5,7 +5,6 @@ using System.Text;
 using AutoPro.Infrastructure.Identity;
 using AutoPro.Domain.Inventory;
 using AutoPro.Domain.Common;
-using Microsoft.EntityFrameworkCore;
 using AutoPro.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
