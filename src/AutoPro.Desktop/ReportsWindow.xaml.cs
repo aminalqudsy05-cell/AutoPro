@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Data;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -55,7 +56,7 @@ public partial class ReportsWindow : Window
                 _rows = accounts.Clone();
             else
                 _rows = JsonSerializer.SerializeToElement(new[] { root });
-            ReportGrid.ItemsSource = ToRows(_rows);
+            ReportGrid.ItemsSource = ToTable(_rows).DefaultView;
             StatusText.Text = $"تم تحميل تقرير {title}. عدد السجلات: {ReportGrid.Items.Count}.";
         }
         catch (HttpRequestException) { StatusText.Text = "تعذر الاتصال بالخادم."; }
@@ -73,27 +74,23 @@ public partial class ReportsWindow : Window
         return parts.Count == 0 ? "" : "?" + string.Join("&", parts);
     }
 
-    private static List<Dictionary<string, object?>> ToRows(JsonElement array)
+    private static DataTable ToTable(JsonElement array)
     {
-        var result = new List<Dictionary<string, object?>>();
-        if (array.ValueKind != JsonValueKind.Array) return result;
+        var table = new DataTable();
+        if (array.ValueKind != JsonValueKind.Array || array.GetArrayLength() == 0) return table;
+        var first = array[0];
+        if (first.ValueKind != JsonValueKind.Object) return table;
+        var columns = first.EnumerateObject().Select(x => x.Name).ToArray();
+        foreach (var column in columns) table.Columns.Add(column, typeof(string));
         foreach (var item in array.EnumerateArray())
         {
-            if (item.ValueKind != JsonValueKind.Object) continue;
-            var row = new Dictionary<string, object?>();
-            foreach (var property in item.EnumerateObject())
-                row[property.Name] = property.Value.ValueKind switch
-                {
-                    JsonValueKind.String => property.Value.GetString(),
-                    JsonValueKind.Number when property.Value.TryGetDecimal(out var number) => number,
-                    JsonValueKind.True => true,
-                    JsonValueKind.False => false,
-                    JsonValueKind.Null => null,
-                    _ => property.Value.ToString()
-                };
-            result.Add(row);
+            var row = table.NewRow();
+            foreach (var column in columns)
+                row[column] = item.TryGetProperty(column, out var value) && value.ValueKind != JsonValueKind.Null
+                    ? value.ToString() : "";
+            table.Rows.Add(row);
         }
-        return result;
+        return table;
     }
 
     private void ExportCsv_Click(object sender, RoutedEventArgs e)
