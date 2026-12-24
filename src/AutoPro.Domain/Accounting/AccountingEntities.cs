@@ -156,9 +156,9 @@ public sealed class InstallmentPlan
     public void RegisterPayment(decimal amount)
     {
         if (Status != InstallmentPlanStatus.Active) throw new InvalidOperationException("Only active installment plans accept payments.");
-        if (amount <= 0 || amount > Balance) throw new ArgumentOutOfRangeException(nameof(amount), "Payment must be positive and cannot exceed the installment balance.");
         var remaining = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
-        if (remaining <= 0) throw new ArgumentOutOfRangeException(nameof(amount), "Payment must be at least 0.01.");
+        if (remaining <= 0 || remaining > Balance)
+            throw new ArgumentOutOfRangeException(nameof(amount), "Payment must be at least 0.01 and cannot exceed the installment balance.");
         foreach (var installment in Installments.OrderBy(x => x.Sequence))
         {
             if (remaining == 0) break;
