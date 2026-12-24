@@ -133,16 +133,15 @@ public sealed class Invoice
         Status = PaidAmount == TotalAmount ? InvoiceStatus.Paid : InvoiceStatus.PartiallyPaid;
     }
 
-    public void RegisterRefund(decimal amount)
+    public decimal VoidForReturn(decimal refundAmount)
     {
-        if (amount <= 0) throw new ArgumentOutOfRangeException(nameof(amount));
-        if (amount > PaidAmount || amount > TotalAmount) throw new InvalidOperationException("Refund exceeds the amount collected or invoice total.");
-        TotalAmount = decimal.Round(TotalAmount - amount, 2);
-        PaidAmount = decimal.Round(PaidAmount - amount, 2);
-        Status = TotalAmount == 0 ? InvoiceStatus.Refunded
-            : PaidAmount == TotalAmount ? InvoiceStatus.Paid
-            : PaidAmount > 0 ? InvoiceStatus.PartiallyPaid
-            : InvoiceStatus.Issued;
+        if (refundAmount <= 0) throw new ArgumentOutOfRangeException(nameof(refundAmount));
+        if (refundAmount > PaidAmount) throw new InvalidOperationException("Refund exceeds the amount collected.");
+        var retainedAmount = decimal.Round(PaidAmount - refundAmount, 2);
+        TotalAmount = 0;
+        PaidAmount = 0;
+        Status = InvoiceStatus.Refunded;
+        return retainedAmount;
     }
 }
 
