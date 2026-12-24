@@ -20,6 +20,9 @@ public sealed class AutoProDbContext(DbContextOptions<AutoProDbContext> options)
     public DbSet<Sale> Sales => Set<Sale>();
     public DbSet<Invoice> Invoices => Set<Invoice>();
     public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<VehicleReservation> VehicleReservations => Set<VehicleReservation>();
+    public DbSet<VehicleContract> VehicleContracts => Set<VehicleContract>();
+    public DbSet<VehicleReturn> VehicleReturns => Set<VehicleReturn>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -111,6 +114,35 @@ public sealed class AutoProDbContext(DbContextOptions<AutoProDbContext> options)
             entity.Property(x => x.Reference).HasMaxLength(100);
             entity.HasOne<Invoice>().WithMany().HasForeignKey(x => x.InvoiceId).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => new { x.InvoiceId, x.PaidAtUtc });
+        });
+
+        modelBuilder.Entity<VehicleReservation>(entity =>
+        {
+            entity.ToTable("VehicleReservations"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.DepositAmount).HasPrecision(18, 2);
+            entity.Property(x => x.Notes).HasMaxLength(1000);
+            entity.HasOne<Customer>().WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Vehicle>().WithMany().HasForeignKey(x => x.VehicleId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.VehicleId, x.Status });
+            entity.HasIndex(x => new { x.Status, x.ExpiresAtUtc });
+        });
+        modelBuilder.Entity<VehicleContract>(entity =>
+        {
+            entity.ToTable("VehicleContracts"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Number).HasMaxLength(50).IsRequired();
+            entity.Property(x => x.Terms).HasMaxLength(10000).IsRequired();
+            entity.HasIndex(x => x.Number).IsUnique();
+            entity.HasIndex(x => x.SaleId).IsUnique();
+            entity.HasOne<Sale>().WithMany().HasForeignKey(x => x.SaleId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<VehicleReturn>(entity =>
+        {
+            entity.ToTable("VehicleReturns"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.RefundAmount).HasPrecision(18, 2);
+            entity.Property(x => x.Reason).HasMaxLength(2000).IsRequired();
+            entity.Property(x => x.ResolutionNotes).HasMaxLength(1000);
+            entity.HasIndex(x => x.SaleId).IsUnique();
+            entity.HasOne<Sale>().WithMany().HasForeignKey(x => x.SaleId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<AuditEntry>(entity =>
