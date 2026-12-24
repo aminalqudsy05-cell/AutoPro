@@ -766,7 +766,8 @@ commerce.MapPost("/sales/{id:guid}/cancel", async (Guid id, AutoProDbContext db,
 
 commerce.MapGet("/invoices", async (AutoProDbContext db, CancellationToken ct) =>
     Results.Ok(await db.Invoices.AsNoTracking().OrderByDescending(x => x.IssuedAtUtc)
-        .Select(x => new { x.Id, x.SaleId, x.Number, x.TotalAmount, x.PaidAmount, balance = x.TotalAmount - x.PaidAmount, x.Status, x.IssuedAtUtc }).ToListAsync(ct)));
+        .Select(x => new { x.Id, x.SaleId, x.Number, x.TotalAmount, x.PaidAmount,
+            balance = x.Status == InvoiceStatus.Refunded ? 0m : x.TotalAmount - x.PaidAmount, x.Status, x.IssuedAtUtc }).ToListAsync(ct)));
 
 commerce.MapPost("/invoices/{id:guid}/payments", async (Guid id, PaymentWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
 {
@@ -1015,6 +1016,9 @@ lifecycle.MapPost("/returns/{id:guid}/approve", async (Guid id, ResolutionReques
     {
         var unpaidAmount = decimal.Round(invoice.TotalAmount - invoice.PaidAmount, 2);
         var retainedAmount = invoice.VoidForReturn(vehicleReturn.RefundAmount);
+        var installmentPlan = await db.InstallmentPlans.FirstOrDefaultAsync(x => x.InvoiceId == invoice.Id, ct);
+        if (installmentPlan?.Status == InstallmentPlanStatus.Active)
+            installmentPlan.Cancel();
         vehicleReturn.Approve(request.Notes, retainedAmount);
         vehicle.ChangeStatus(VehicleStatus.Maintenance);
         var returnLines = new List<(string Code, decimal Debit, decimal Credit, string? Memo)>
@@ -1206,7 +1210,8 @@ accounting.MapGet("/customers/{id:guid}/debt", async (Guid id, AutoProDbContext 
     var invoices = await (from sale in db.Sales.AsNoTracking()
                           join invoice in db.Invoices.AsNoTracking() on sale.Id equals invoice.SaleId
                           where sale.CustomerId == id
-                          select new { invoice.Id, invoice.Number, invoice.TotalAmount, invoice.PaidAmount, balance = invoice.TotalAmount - invoice.PaidAmount, invoice.Status }).ToListAsync(ct);
+                          select new { invoice.Id, invoice.Number, invoice.TotalAmount, invoice.PaidAmount,
+                              balance = invoice.Status == InvoiceStatus.Refunded ? 0m : invoice.TotalAmount - invoice.PaidAmount, invoice.Status }).ToListAsync(ct);
     return Results.Ok(new { customer.Id, customer.Name, totalDebt = invoices.Sum(x => x.balance), invoices });
 });
 
@@ -1260,7 +1265,8 @@ reports.MapGet("/summary", async (AutoProDbContext db, DateTime? from, DateTime?
         return Results.BadRequest(new { message = "تاريخ البداية يجب ألا يتجاوز تاريخ النهاية." });
     var start = from?.Date;
     var endExclusive = to?.Date.AddDays(1);
-    var sales = db.Sales.AsNoTracking().Where(x => x.Status == SaleStatus.Confirmed);
+    var sales = db.Sales.AsNoTracking().Where(x => x.Status == SaleStatus.Confirmed &&
+        !db.VehicleReturns.Any(r => r.SaleId == x.Id && r.Status == VehicleReturnStatus.Approved));
     if (start.HasValue) sales = sales.Where(x => x.ConfirmedAtUtc >= start.Value);
     if (endExclusive.HasValue) sales = sales.Where(x => x.ConfirmedAtUtc < endExclusive.Value);
     var saleRows = await sales.Select(x => new { x.Amount, x.VehicleId }).ToListAsync(ct);
@@ -1297,7 +1303,8 @@ reports.MapGet("/sales", async (AutoProDbContext db, DateTime? from, DateTime? t
             join vehicle in db.Vehicles.AsNoTracking() on sale.VehicleId equals vehicle.Id
             join customer0 in db.Customers.AsNoTracking() on sale.CustomerId equals customer0.Id into customers
             from customer in customers.DefaultIfEmpty()
-            where sale.Status == SaleStatus.Confirmed
+            where sale.Status == SaleStatus.Confirmed &&
+                  !db.VehicleReturns.Any(r => r.SaleId == sale.Id && r.Status == VehicleReturnStatus.Approved)
             select new { sale.Id, sale.Amount, sale.ConfirmedAtUtc, vehicle.Make, vehicle.Model, vehicle.ModelYear, vehicle.PurchasePrice, CustomerName = customer == null ? "عميل نقدي" : customer.Name };
     if (from.HasValue) q = q.Where(x => x.ConfirmedAtUtc >= from.Value.Date);
     if (to.HasValue) q = q.Where(x => x.ConfirmedAtUtc < to.Value.Date.AddDays(1));
