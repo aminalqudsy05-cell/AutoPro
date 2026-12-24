@@ -3,6 +3,9 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using AutoPro.Infrastructure.Identity;
+using AutoPro.Domain.Inventory;
+using AutoPro.Domain.Common;
+using Microsoft.EntityFrameworkCore;
 using AutoPro.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
@@ -207,8 +210,174 @@ app.MapGet("/api/account/me", (ClaimsPrincipal principal) =>
     }))
     .RequireAuthorization();
 
+
+var vehicles = app.MapGroup("/api/vehicles").WithTags("Vehicle inventory").RequireAuthorization();
+
+vehicles.MapGet("/", async (
+    AutoProDbContext db,
+    string? search,
+    VehicleStatus? status,
+    int page = 1,
+    int pageSize = 25,
+    CancellationToken cancellationToken = default) =>
+{
+    page = Math.Max(1, page);
+    pageSize = Math.Clamp(pageSize, 1, 100);
+    var query = db.Vehicles.AsNoTracking().AsQueryable();
+    if (!string.IsNullOrWhiteSpace(search))
+    {
+        var term = search.Trim();
+        query = query.Where(x => x.Make.Contains(term) || x.Model.Contains(term) ||
+            (x.Vin != null && x.Vin.Contains(term)) ||
+            (x.PlateNumber != null && x.PlateNumber.Contains(term)));
+    }
+    if (status.HasValue) query = query.Where(x => x.Status == status.Value);
+
+    var totalCount = await query.CountAsync(cancellationToken);
+    var items = await query.OrderByDescending(x => x.CreatedAtUtc)
+        .Skip((page - 1) * pageSize).Take(pageSize)
+        .Select(x => new VehicleResponse(x.Id, x.Make, x.Model, x.ModelYear, x.Vin,
+            x.PlateNumber, x.Color, x.MileageKm, x.Condition, x.Status,
+            x.PurchasePrice, x.AskingPrice, x.Notes, x.CreatedAtUtc, x.UpdatedAtUtc))
+        .ToListAsync(cancellationToken);
+    return Results.Ok(new { items, page, pageSize, totalCount });
+});
+
+vehicles.MapGet("/{id:guid}", async (Guid id, AutoProDbContext db, CancellationToken cancellationToken) =>
+{
+    var x = await db.Vehicles.AsNoTracking().FirstOrDefaultAsync(v => v.Id == id, cancellationToken);
+    return x is null ? Results.NotFound() : Results.Ok(ToVehicleResponse(x));
+});
+
+vehicles.MapPost("/", async (
+    VehicleWriteRequest request,
+    AutoProDbContext db,
+    ClaimsPrincipal principal,
+    CancellationToken cancellationToken) =>
+{
+    if (!Enum.IsDefined(request.Condition))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["condition"] = ["حالة السيارة غير صحيحة."] });
+
+    var vin = string.IsNullOrWhiteSpace(request.Vin) ? null : request.Vin.Trim().ToUpperInvariant();
+    if (vin is not null && await db.Vehicles.AnyAsync(x => x.Vin == vin, cancellationToken))
+        return Results.Conflict(new { message = "رقم الهيكل مسجل لسيارة أخرى." });
+
+    try
+    {
+        var vehicle = new Vehicle(request.Make, request.Model, request.ModelYear, request.Condition,
+            request.PurchasePrice, request.AskingPrice, vin, request.PlateNumber,
+            request.Color, request.MileageKm, request.Notes);
+        db.Vehicles.Add(vehicle);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown",
+            "Create", "Vehicle", vehicle.Id.ToString(), $"VIN: {vehicle.Vin ?? "N/A"}"));
+        await db.SaveChangesAsync(cancellationToken);
+        return Results.Created($"/api/vehicles/{vehicle.Id}", ToVehicleResponse(vehicle));
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["vehicle"] = [ex.Message] });
+    }
+    catch (DbUpdateException)
+    {
+        return Results.Conflict(new { message = "تعذر حفظ السيارة؛ تحقق من عدم تكرار رقم الهيكل." });
+    }
+}).WithName("CreateVehicle");
+
+vehicles.MapPut("/{id:guid}", async (
+    Guid id,
+    VehicleWriteRequest request,
+    AutoProDbContext db,
+    ClaimsPrincipal principal,
+    CancellationToken cancellationToken) =>
+{
+    var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+    if (vehicle is null) return Results.NotFound();
+    var vin = string.IsNullOrWhiteSpace(request.Vin) ? null : request.Vin.Trim().ToUpperInvariant();
+    if (vin is not null && await db.Vehicles.AnyAsync(x => x.Id != id && x.Vin == vin, cancellationToken))
+        return Results.Conflict(new { message = "رقم الهيكل مسجل لسيارة أخرى." });
+
+    try
+    {
+        vehicle.UpdateDetails(request.Make, request.Model, request.ModelYear, request.Condition,
+            request.PurchasePrice, request.AskingPrice, vin, request.PlateNumber,
+            request.Color, request.MileageKm, request.Notes);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown",
+            "Update", "Vehicle", vehicle.Id.ToString()));
+        await db.SaveChangesAsync(cancellationToken);
+        return Results.Ok(ToVehicleResponse(vehicle));
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["vehicle"] = [ex.Message] });
+    }
+    catch (DbUpdateException)
+    {
+        return Results.Conflict(new { message = "تعذر تحديث السيارة؛ تحقق من عدم تكرار رقم الهيكل." });
+    }
+});
+
+vehicles.MapPatch("/{id:guid}/status", async (
+    Guid id,
+    VehicleStatusRequest request,
+    AutoProDbContext db,
+    ClaimsPrincipal principal,
+    CancellationToken cancellationToken) =>
+{
+    var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+    if (vehicle is null) return Results.NotFound();
+    try
+    {
+        vehicle.ChangeStatus(request.Status);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown",
+            "ChangeStatus", "Vehicle", vehicle.Id.ToString(), request.Status.ToString()));
+        await db.SaveChangesAsync(cancellationToken);
+        return Results.Ok(ToVehicleResponse(vehicle));
+    }
+    catch (ArgumentOutOfRangeException)
+    {
+        return Results.BadRequest(new { message = "حالة السيارة غير صحيحة." });
+    }
+});
+
+static VehicleResponse ToVehicleResponse(Vehicle x) =>
+    new(x.Id, x.Make, x.Model, x.ModelYear, x.Vin, x.PlateNumber, x.Color,
+        x.MileageKm, x.Condition, x.Status, x.PurchasePrice, x.AskingPrice,
+        x.Notes, x.CreatedAtUtc, x.UpdatedAtUtc);
+
 app.Run();
 
 public sealed record RegisterRequest(string DisplayName, string Email, string Password);
 public sealed record LoginRequest(string Email, string Password);
 public partial class Program;
+
+public sealed record VehicleWriteRequest(
+    string Make,
+    string Model,
+    int ModelYear,
+    VehicleCondition Condition,
+    decimal PurchasePrice,
+    decimal AskingPrice,
+    string? Vin,
+    string? PlateNumber,
+    string? Color,
+    int MileageKm,
+    string? Notes);
+
+public sealed record VehicleStatusRequest(VehicleStatus Status);
+
+public sealed record VehicleResponse(
+    Guid Id,
+    string Make,
+    string Model,
+    int ModelYear,
+    string? Vin,
+    string? PlateNumber,
+    string? Color,
+    int MileageKm,
+    VehicleCondition Condition,
+    VehicleStatus Status,
+    decimal PurchasePrice,
+    decimal AskingPrice,
+    string? Notes,
+    DateTime CreatedAtUtc,
+    DateTime UpdatedAtUtc);
