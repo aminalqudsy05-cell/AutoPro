@@ -17,6 +17,7 @@ public sealed class AutoProDbContext(DbContextOptions<AutoProDbContext> options)
     public DbSet<VehicleImage> VehicleImages => Set<VehicleImage>();
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Supplier> Suppliers => Set<Supplier>();
+    public DbSet<SupplierPayment> SupplierPayments => Set<SupplierPayment>();
     public DbSet<Purchase> Purchases => Set<Purchase>();
     public DbSet<Sale> Sales => Set<Sale>();
     public DbSet<Invoice> Invoices => Set<Invoice>();
@@ -83,6 +84,15 @@ public sealed class AutoProDbContext(DbContextOptions<AutoProDbContext> options)
             entity.Property(x => x.Name).HasMaxLength(150).IsRequired();
             entity.Property(x => x.Phone).HasMaxLength(30); entity.Property(x => x.Email).HasMaxLength(254);
             entity.Property(x => x.Address).HasMaxLength(500); entity.HasIndex(x => x.Name);
+        });
+        modelBuilder.Entity<SupplierPayment>(entity =>
+        {
+            entity.ToTable("SupplierPayments"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Amount).HasPrecision(18, 2);
+            entity.Property(x => x.Method).HasMaxLength(40).IsRequired();
+            entity.Property(x => x.Reference).HasMaxLength(100);
+            entity.HasOne<Supplier>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.SupplierId, x.PaidAtUtc });
         });
         modelBuilder.Entity<Purchase>(entity =>
         {
