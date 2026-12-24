@@ -1153,6 +1153,105 @@ static async Task PostAutomaticJournalAsync(
     db.JournalEntries.Add(entry);
 }
 
+
+var reports = app.MapGroup("/api/reports").WithTags("Reports").RequireAuthorization();
+
+reports.MapGet("/summary", async (AutoProDbContext db, DateTime? from, DateTime? to, CancellationToken ct) =>
+{
+    if (from.HasValue && to.HasValue && from.Value.Date > to.Value.Date)
+        return Results.BadRequest(new { message = "تاريخ البداية يجب ألا يتجاوز تاريخ النهاية." });
+    var start = from?.Date;
+    var endExclusive = to?.Date.AddDays(1);
+    var sales = db.Sales.AsNoTracking().Where(x => x.Status == SaleStatus.Confirmed);
+    if (start.HasValue) sales = sales.Where(x => x.ConfirmedAtUtc >= start.Value);
+    if (endExclusive.HasValue) sales = sales.Where(x => x.ConfirmedAtUtc < endExclusive.Value);
+    var saleRows = await sales.Select(x => new { x.Amount, x.VehicleId }).ToListAsync(ct);
+    var saleVehicleIds = saleRows.Select(x => x.VehicleId).Distinct().ToArray();
+    var costs = await db.Vehicles.AsNoTracking().Where(x => saleVehicleIds.Contains(x.Id))
+        .Select(x => new { x.Id, x.PurchasePrice }).ToListAsync(ct);
+    var costByVehicle = costs.ToDictionary(x => x.Id, x => x.PurchasePrice);
+    var invoices = await db.Invoices.AsNoTracking().Where(x => x.Status != InvoiceStatus.Refunded)
+        .Select(x => new { x.TotalAmount, x.PaidAmount }).ToListAsync(ct);
+    var receivedPurchases = db.Purchases.AsNoTracking().Where(x => x.Status == PurchaseStatus.Received);
+    if (start.HasValue) receivedPurchases = receivedPurchases.Where(x => x.ReceivedAtUtc >= start.Value);
+    if (endExclusive.HasValue) receivedPurchases = receivedPurchases.Where(x => x.ReceivedAtUtc < endExclusive.Value);
+    return Results.Ok(new
+    {
+        salesCount = saleRows.Count,
+        salesTotal = saleRows.Sum(x => x.Amount),
+        estimatedCost = saleRows.Sum(x => costByVehicle.GetValueOrDefault(x.VehicleId)),
+        estimatedGrossProfit = saleRows.Sum(x => x.Amount - costByVehicle.GetValueOrDefault(x.VehicleId)),
+        receivedPurchasesTotal = await receivedPurchases.SumAsync(x => (decimal?)x.Amount, ct) ?? 0m,
+        availableVehicles = await db.Vehicles.CountAsync(x => x.Status == VehicleStatus.Available, ct),
+        reservedVehicles = await db.Vehicles.CountAsync(x => x.Status == VehicleStatus.Reserved, ct),
+        soldVehicles = await db.Vehicles.CountAsync(x => x.Status == VehicleStatus.Sold, ct),
+        inventoryCostValue = await db.Vehicles.Where(x => x.Status != VehicleStatus.Sold).SumAsync(x => (decimal?)x.PurchasePrice, ct) ?? 0m,
+        receivables = invoices.Sum(x => x.TotalAmount - x.PaidAmount)
+    });
+});
+
+reports.MapGet("/sales", async (AutoProDbContext db, DateTime? from, DateTime? to, int page = 1, int pageSize = 50, CancellationToken ct = default) =>
+{
+    if (from.HasValue && to.HasValue && from.Value.Date > to.Value.Date)
+        return Results.BadRequest(new { message = "تاريخ البداية يجب ألا يتجاوز تاريخ النهاية." });
+    page = Math.Max(1, page); pageSize = Math.Clamp(pageSize, 1, 200);
+    var q = from sale in db.Sales.AsNoTracking()
+            join vehicle in db.Vehicles.AsNoTracking() on sale.VehicleId equals vehicle.Id
+            join customer0 in db.Customers.AsNoTracking() on sale.CustomerId equals customer0.Id into customers
+            from customer in customers.DefaultIfEmpty()
+            where sale.Status == SaleStatus.Confirmed
+            select new { sale.Id, sale.Amount, sale.ConfirmedAtUtc, vehicle.Make, vehicle.Model, vehicle.ModelYear, vehicle.PurchasePrice, CustomerName = customer == null ? "عميل نقدي" : customer.Name };
+    if (from.HasValue) q = q.Where(x => x.ConfirmedAtUtc >= from.Value.Date);
+    if (to.HasValue) q = q.Where(x => x.ConfirmedAtUtc < to.Value.Date.AddDays(1));
+    var totalCount = await q.CountAsync(ct);
+    var items = await q.OrderByDescending(x => x.ConfirmedAtUtc).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+    return Results.Ok(new { items, page, pageSize, totalCount });
+});
+
+reports.MapGet("/purchases", async (AutoProDbContext db, DateTime? from, DateTime? to, int page = 1, int pageSize = 50, CancellationToken ct = default) =>
+{
+    if (from.HasValue && to.HasValue && from.Value.Date > to.Value.Date)
+        return Results.BadRequest(new { message = "تاريخ البداية يجب ألا يتجاوز تاريخ النهاية." });
+    page = Math.Max(1, page); pageSize = Math.Clamp(pageSize, 1, 200);
+    var q = from purchase in db.Purchases.AsNoTracking()
+            join supplier in db.Suppliers.AsNoTracking() on purchase.SupplierId equals supplier.Id
+            join vehicle in db.Vehicles.AsNoTracking() on purchase.VehicleId equals vehicle.Id
+            where purchase.Status == PurchaseStatus.Received
+            select new { purchase.Id, purchase.Amount, purchase.ReceivedAtUtc, SupplierName = supplier.Name, vehicle.Make, vehicle.Model, vehicle.ModelYear, purchase.Reference };
+    if (from.HasValue) q = q.Where(x => x.ReceivedAtUtc >= from.Value.Date);
+    if (to.HasValue) q = q.Where(x => x.ReceivedAtUtc < to.Value.Date.AddDays(1));
+    var totalCount = await q.CountAsync(ct);
+    var items = await q.OrderByDescending(x => x.ReceivedAtUtc).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+    return Results.Ok(new { items, page, pageSize, totalCount });
+});
+
+reports.MapGet("/inventory", async (AutoProDbContext db, CancellationToken ct) =>
+{
+    var items = await db.Vehicles.AsNoTracking().OrderBy(x => x.Make).ThenBy(x => x.Model)
+        .Select(x => new { x.Id, x.Make, x.Model, x.ModelYear, x.Vin, x.PlateNumber, status = x.Status.ToString(), x.PurchasePrice, x.AskingPrice, expectedMargin = x.AskingPrice - x.PurchasePrice })
+        .ToListAsync(ct);
+    return Results.Ok(new { items, count = items.Count, costValue = items.Where(x => x.status != "Sold").Sum(x => x.PurchasePrice), askingValue = items.Where(x => x.status != "Sold").Sum(x => x.AskingPrice) });
+});
+
+reports.MapGet("/ledger", async (AutoProDbContext db, DateTime? from, DateTime? to, CancellationToken ct) =>
+{
+    if (from.HasValue && to.HasValue && from.Value.Date > to.Value.Date)
+        return Results.BadRequest(new { message = "تاريخ البداية يجب ألا يتجاوز تاريخ النهاية." });
+    var q = from line in db.JournalEntryLines.AsNoTracking()
+            join entry in db.JournalEntries.AsNoTracking() on line.JournalEntryId equals entry.Id
+            join account in db.LedgerAccounts.AsNoTracking() on line.LedgerAccountId equals account.Id
+            where entry.Status == JournalEntryStatus.Posted
+            select new { account.Code, AccountName = account.Name, entry.EntryDateUtc, entry.Number, entry.Description, line.Debit, line.Credit };
+    if (from.HasValue) q = q.Where(x => x.EntryDateUtc >= from.Value.Date);
+    if (to.HasValue) q = q.Where(x => x.EntryDateUtc < to.Value.Date.AddDays(1));
+    var rows = await q.OrderByDescending(x => x.EntryDateUtc).Take(1000).ToListAsync(ct);
+    var accounts = rows.GroupBy(x => new { x.Code, x.AccountName }).Select(g => new
+    {
+        g.Key.Code, g.Key.AccountName, debit = g.Sum(x => x.Debit), credit = g.Sum(x => x.Credit), balance = g.Sum(x => x.Debit - x.Credit)
+    }).OrderBy(x => x.Code).ToList();
+    return Results.Ok(new { accounts, entries = rows });
+});
+
 app.Run();
 
 public sealed record RegisterRequest(string DisplayName, string Email, string Password);

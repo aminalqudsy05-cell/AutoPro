@@ -110,6 +110,18 @@ public partial class MainWindow : Window
 
 
 
+    private void ReportsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_apiUri is null || string.IsNullOrWhiteSpace(AccessToken))
+        {
+            InventoryStatusText.Text = "يرجى تسجيل الدخول أولاً.";
+            return;
+        }
+
+        var window = new ReportsWindow(_apiUri, AccessToken) { Owner = this };
+        window.ShowDialog();
+    }
+
     private void AccountingButton_Click(object sender, RoutedEventArgs e)
     {
         if (_apiUri is null || string.IsNullOrWhiteSpace(AccessToken))
