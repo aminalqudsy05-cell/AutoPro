@@ -2,7 +2,7 @@ name: AUTO PRO - CodeQL Security Analysis
 
 on:
   push:
-    branches: [ main, full-project-quality-audit ]
+    branches: [ main, full-project-quality-audit, phase-8-supplier-settlements ]
   pull_request:
     branches: [ phase-7-reports-printing ]
   schedule:
