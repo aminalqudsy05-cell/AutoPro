@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
 using Microsoft.Win32;
 
 namespace AutoPro.Desktop;
@@ -25,11 +26,11 @@ public partial class ReportsWindow : Window
         Loaded += async (_, _) => await LoadReportAsync("summary", "ملخص");
     }
 
-    private Task Summary_Click(object sender, RoutedEventArgs e) => LoadReportAsync("summary", "ملخص");
-    private Task Sales_Click(object sender, RoutedEventArgs e) => LoadReportAsync("sales", "المبيعات");
-    private Task Purchases_Click(object sender, RoutedEventArgs e) => LoadReportAsync("purchases", "المشتريات");
-    private Task Inventory_Click(object sender, RoutedEventArgs e) => LoadReportAsync("inventory", "المخزون");
-    private Task Ledger_Click(object sender, RoutedEventArgs e) => LoadReportAsync("ledger", "دفتر الأستاذ");
+    private async void Summary_Click(object sender, RoutedEventArgs e) => await LoadReportAsync("summary", "ملخص");
+    private async void Sales_Click(object sender, RoutedEventArgs e) => await LoadReportAsync("sales", "المبيعات");
+    private async void Purchases_Click(object sender, RoutedEventArgs e) => await LoadReportAsync("purchases", "المشتريات");
+    private async void Inventory_Click(object sender, RoutedEventArgs e) => await LoadReportAsync("inventory", "المخزون");
+    private async void Ledger_Click(object sender, RoutedEventArgs e) => await LoadReportAsync("ledger", "دفتر الأستاذ");
 
     private async Task LoadReportAsync(string endpoint, string title)
     {
