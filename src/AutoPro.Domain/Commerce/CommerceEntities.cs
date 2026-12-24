@@ -133,6 +133,8 @@ public sealed class Invoice
     }
     public void RegisterPayment(decimal amount)
     {
+        if (Status == InvoiceStatus.Refunded)
+            throw new InvalidOperationException("A refunded invoice cannot accept further payments.");
         var normalizedAmount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
         if (normalizedAmount <= 0) throw new ArgumentOutOfRangeException(nameof(amount), "Payment must be at least 0.01.");
         if (normalizedAmount > TotalAmount - PaidAmount) throw new InvalidOperationException("Payment exceeds the invoice balance.");
@@ -142,11 +144,13 @@ public sealed class Invoice
 
     public decimal VoidForReturn(decimal refundAmount)
     {
-        if (refundAmount <= 0) throw new ArgumentOutOfRangeException(nameof(refundAmount));
-        if (refundAmount > PaidAmount) throw new InvalidOperationException("Refund exceeds the amount collected.");
-        var retainedAmount = decimal.Round(PaidAmount - refundAmount, 2);
-        TotalAmount = 0;
-        PaidAmount = 0;
+        if (Status == InvoiceStatus.Refunded)
+            throw new InvalidOperationException("Invoice has already been refunded.");
+        var normalizedRefund = decimal.Round(refundAmount, 2, MidpointRounding.AwayFromZero);
+        if (normalizedRefund <= 0) throw new ArgumentOutOfRangeException(nameof(refundAmount));
+        if (normalizedRefund > PaidAmount) throw new InvalidOperationException("Refund exceeds the amount collected.");
+        var retainedAmount = decimal.Round(PaidAmount - normalizedRefund, 2, MidpointRounding.AwayFromZero);
+        // Preserve original invoice and collection values for the audit trail.
         Status = InvoiceStatus.Refunded;
         return retainedAmount;
     }
