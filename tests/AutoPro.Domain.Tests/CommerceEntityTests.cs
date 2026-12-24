@@ -56,13 +56,12 @@ public sealed class CommerceEntityTests
     {
         var invoice = new Invoice(Guid.NewGuid(), 1000m, "INV-REFUND-01");
         invoice.RegisterPayment(800m);
-        invoice.RegisterRefund(300m);
-        Assert.Equal(500m, invoice.PaidAmount);
-        Assert.Equal(InvoiceStatus.PartiallyRefunded, invoice.Status);
-        invoice.RegisterRefund(500m);
+        var retained = invoice.VoidForReturn(300m);
+        Assert.Equal(500m, retained);
+        Assert.Equal(0m, invoice.TotalAmount);
         Assert.Equal(0m, invoice.PaidAmount);
         Assert.Equal(InvoiceStatus.Refunded, invoice.Status);
-        Assert.Throws<InvalidOperationException>(() => invoice.RegisterRefund(1m));
+        Assert.Throws<InvalidOperationException>(() => invoice.VoidForReturn(1m));
     }
 
     [Fact]
