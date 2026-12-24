@@ -35,6 +35,8 @@ public partial class CommerceWindow : Window
             _vehicles = vehicleResponse?.Items ?? [];
             CustomersGrid.ItemsSource = _customers;
             SuppliersGrid.ItemsSource = _suppliers;
+            SupplierSettlementBox.ItemsSource = _suppliers.Select(x => new SupplierChoiceDto(x.Id, x.Name)).ToList();
+            await RefreshSupplierBalancesAsync();
             var availableVehicles = _vehicles.Where(x => x.Status == 1).ToList();
             PurchaseSupplierBox.ItemsSource = _suppliers;
             PurchaseVehicleBox.ItemsSource = availableVehicles;
@@ -87,6 +89,33 @@ public partial class CommerceWindow : Window
         if (string.IsNullOrWhiteSpace(SupplierNameBox.Text)) { SetStatus("أدخل اسم المورد."); return; }
         await SendWriteAsync("/api/suppliers", new ContactRequest(SupplierNameBox.Text.Trim(), EmptyToNull(SupplierPhoneBox.Text), null, null),
             "تم حفظ المورد.", async () => { SupplierNameBox.Clear(); SupplierPhoneBox.Clear(); await RefreshAllAsync(); });
+    }
+
+
+    private async Task RefreshSupplierBalancesAsync()
+    {
+        var balances = await _http.GetFromJsonAsync<List<SupplierBalanceDto>>(new Uri(_apiUri, "/api/suppliers/balances")) ?? [];
+        SupplierBalancesGrid.ItemsSource = balances.Select(x =>
+            new SupplierBalanceRow(x.Id, x.Name, x.TotalPurchases, x.TotalPaid, x.Balance)).ToList();
+    }
+
+    private async void RefreshSupplierBalances_Click(object sender, RoutedEventArgs e)
+    {
+        try { await RefreshSupplierBalancesAsync(); SetStatus("تم تحديث أرصدة الموردين."); }
+        catch (HttpRequestException) { SetStatus("تعذر تحميل أرصدة الموردين."); }
+    }
+
+    private async void RegisterSupplierPayment_Click(object sender, RoutedEventArgs e)
+    {
+        if (SupplierSettlementBox.SelectedItem is not SupplierChoiceDto supplier ||
+            !TryMoney(SupplierPaymentAmountBox.Text, out var amount) || amount <= 0 ||
+            string.IsNullOrWhiteSpace(SupplierPaymentMethodBox.Text))
+        { SetStatus("اختر المورد وأدخل مبلغ السداد وطريقته."); return; }
+
+        await SendWriteAsync($"/api/suppliers/{supplier.Id}/payments",
+            new SupplierPaymentRequest(amount, SupplierPaymentMethodBox.Text.Trim(), null),
+            "تم تسجيل سداد المورد وتحديث رصيده والقيد المحاسبي.",
+            async () => { SupplierPaymentAmountBox.Clear(); await RefreshSupplierBalancesAsync(); });
     }
 
     private async void CreatePurchase_Click(object sender, RoutedEventArgs e)
@@ -214,6 +243,13 @@ public partial class CommerceWindow : Window
     private sealed record PurchaseRequest(Guid SupplierId, Guid VehicleId, decimal Amount, string? Reference);
     private sealed record SaleRequest(Guid VehicleId, decimal Amount, Guid? CustomerId, string? Notes);
     private sealed record PaymentRequest(decimal Amount, string Method, string? Reference);
+    private sealed record SupplierPaymentRequest(decimal Amount, string Method, string? Reference);
+    private sealed record SupplierChoiceDto(Guid Id, string Name)
+    {
+        public string DisplayName => Name;
+    }
+    private sealed record SupplierBalanceDto(Guid Id, string Name, string? Phone, decimal TotalPurchases, decimal TotalPaid, decimal Balance);
+    private sealed record SupplierBalanceRow(Guid Id, string Name, decimal TotalPurchases, decimal TotalPaid, decimal Balance);
     private sealed record VehicleListDto(List<VehicleDto> Items, int Page, int PageSize, int TotalCount);
     private sealed record CustomerDto(Guid Id, string Name, string? Phone, string? Email, string? Address);
     private sealed record SupplierDto(Guid Id, string Name, string? Phone, string? Email, string? Address);
