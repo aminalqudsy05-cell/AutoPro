@@ -1268,32 +1268,35 @@ reports.MapGet("/summary", async (AutoProDbContext db, DateTime? from, DateTime?
         return Results.BadRequest(new { message = "تاريخ البداية يجب ألا يتجاوز تاريخ النهاية." });
     var start = from?.Date;
     var endExclusive = to?.Date.AddDays(1);
-    var sales = db.Sales.AsNoTracking().Where(x => x.Status == SaleStatus.Confirmed &&
-        !db.VehicleReturns.Any(r => r.SaleId == x.Id && r.Status == VehicleReturnStatus.Approved));
+    var sales =
+        from sale in db.Sales.AsNoTracking()
+        join vehicle in db.Vehicles.AsNoTracking() on sale.VehicleId equals vehicle.Id
+        where sale.Status == SaleStatus.Confirmed &&
+              !db.VehicleReturns.Any(r => r.SaleId == sale.Id && r.Status == VehicleReturnStatus.Approved)
+        select new { sale.Amount, sale.ConfirmedAtUtc, vehicle.PurchasePrice };
     if (start.HasValue) sales = sales.Where(x => x.ConfirmedAtUtc >= start.Value);
     if (endExclusive.HasValue) sales = sales.Where(x => x.ConfirmedAtUtc < endExclusive.Value);
-    var saleRows = await sales.Select(x => new { x.Amount, x.VehicleId }).ToListAsync(ct);
-    var saleVehicleIds = saleRows.Select(x => x.VehicleId).Distinct().ToArray();
-    var costs = await db.Vehicles.AsNoTracking().Where(x => saleVehicleIds.Contains(x.Id))
-        .Select(x => new { x.Id, x.PurchasePrice }).ToListAsync(ct);
-    var costByVehicle = costs.ToDictionary(x => x.Id, x => x.PurchasePrice);
-    var invoices = await db.Invoices.AsNoTracking().Where(x => x.Status != InvoiceStatus.Refunded)
-        .Select(x => new { x.TotalAmount, x.PaidAmount }).ToListAsync(ct);
+    var salesCount = await sales.CountAsync(ct);
+    var salesTotal = await sales.SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+    var estimatedCost = await sales.SumAsync(x => (decimal?)x.PurchasePrice, ct) ?? 0m;
     var receivedPurchases = db.Purchases.AsNoTracking().Where(x => x.Status == PurchaseStatus.Received);
     if (start.HasValue) receivedPurchases = receivedPurchases.Where(x => x.ReceivedAtUtc >= start.Value);
     if (endExclusive.HasValue) receivedPurchases = receivedPurchases.Where(x => x.ReceivedAtUtc < endExclusive.Value);
+    var receivables = await db.Invoices.AsNoTracking()
+        .Where(x => x.Status != InvoiceStatus.Refunded)
+        .SumAsync(x => (decimal?)(x.TotalAmount - x.PaidAmount), ct) ?? 0m;
     return Results.Ok(new
     {
-        salesCount = saleRows.Count,
-        salesTotal = saleRows.Sum(x => x.Amount),
-        estimatedCost = saleRows.Sum(x => costByVehicle.GetValueOrDefault(x.VehicleId)),
-        estimatedGrossProfit = saleRows.Sum(x => x.Amount - costByVehicle.GetValueOrDefault(x.VehicleId)),
+        salesCount,
+        salesTotal,
+        estimatedCost,
+        estimatedGrossProfit = salesTotal - estimatedCost,
         receivedPurchasesTotal = await receivedPurchases.SumAsync(x => (decimal?)x.Amount, ct) ?? 0m,
         availableVehicles = await db.Vehicles.CountAsync(x => x.Status == VehicleStatus.Available, ct),
         reservedVehicles = await db.Vehicles.CountAsync(x => x.Status == VehicleStatus.Reserved, ct),
         soldVehicles = await db.Vehicles.CountAsync(x => x.Status == VehicleStatus.Sold, ct),
         inventoryCostValue = await db.Vehicles.Where(x => x.Status != VehicleStatus.Sold).SumAsync(x => (decimal?)x.PurchasePrice, ct) ?? 0m,
-        receivables = invoices.Sum(x => x.TotalAmount - x.PaidAmount)
+        receivables
     });
 });
 
@@ -1352,12 +1355,13 @@ reports.MapGet("/ledger", async (AutoProDbContext db, DateTime? from, DateTime? 
             select new { account.Code, AccountName = account.Name, entry.EntryDateUtc, entry.Number, entry.Description, line.Debit, line.Credit };
     if (from.HasValue) q = q.Where(x => x.EntryDateUtc >= from.Value.Date);
     if (to.HasValue) q = q.Where(x => x.EntryDateUtc < to.Value.Date.AddDays(1));
-    var rows = await q.OrderByDescending(x => x.EntryDateUtc).Take(1000).ToListAsync(ct);
-    var accounts = rows.GroupBy(x => new { x.Code, x.AccountName }).Select(g => new
+    var totalCount = await q.CountAsync(ct);
+    var accounts = await q.GroupBy(x => new { x.Code, x.AccountName }).Select(g => new
     {
         g.Key.Code, g.Key.AccountName, debit = g.Sum(x => x.Debit), credit = g.Sum(x => x.Credit), balance = g.Sum(x => x.Debit - x.Credit)
-    }).OrderBy(x => x.Code).ToList();
-    return Results.Ok(new { accounts, entries = rows });
+    }).OrderBy(x => x.Code).ToListAsync(ct);
+    var rows = await q.OrderByDescending(x => x.EntryDateUtc).Take(1000).ToListAsync(ct);
+    return Results.Ok(new { accounts, entries = rows, totalCount, entriesTruncated = totalCount > rows.Count });
 });
 
 app.Run();
