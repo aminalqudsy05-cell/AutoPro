@@ -39,7 +39,8 @@
 - نقاط الهوية: `POST /api/auth/register` و`POST /api/auth/login`، ونقطة الحساب المحمي `GET /api/account/me`.
 - التسجيل العام ينشئ مستخدماً بدور `User` فقط؛ إنشاء مدير النظام وتعيين الأدوار الإدارية يجب أن يتم عبر إجراء تهيئة آمن خارج التسجيل العام.
 - مدة رمز الوصول 30 دقيقة. يجب استخدام HTTPS في جميع البيئات المنشورة.
-- يلزم إنشاء/تطبيق EF Core migrations قبل تشغيل الهوية على قاعدة بيانات جديدة.
+- يلزم إنشاء/تطبيق EF Core migrations قبل تشغيل الهوية على قاعدة بيانات جديدة. أُضيف `AutoProDbContextFactory` لتسهيل توليدها دون تشغيل API.
+- لتوليد أول migration محلياً بعد تثبيت أداة `dotnet-ef` بالإصدار 10: عيّن `ConnectionStrings__AutoPro` ثم نفّذ `dotnet ef migrations add InitialIdentity --project src/AutoPro.Infrastructure --startup-project src/AutoPro.Api --output-dir Persistence/Migrations`، وبعد مراجعة الملفات نفّذ `dotnet ef database update --project src/AutoPro.Infrastructure --startup-project src/AutoPro.Api`.
 
 ## سير العمل
 كل مرحلة تعمل في فرع مستقل وPull Request. لا تُعد المرحلة مكتملة إلا بعد نجاح البناء والاختبارات الآلية ومراجعة معايير القبول. لا تُدمج تغييرات المرحلة تلقائياً دون مراجعة.
