@@ -33,9 +33,10 @@ public partial class MainWindow : Window
         var password = PasswordInput.Password;
 
         if (!Uri.TryCreate(baseAddress, UriKind.Absolute, out var apiUri) ||
-            (apiUri.Scheme != Uri.UriSchemeHttps && apiUri.Scheme != Uri.UriSchemeHttp))
+            (apiUri.Scheme != Uri.UriSchemeHttps &&
+             !(apiUri.Scheme == Uri.UriSchemeHttp && apiUri.IsLoopback)))
         {
-            ShowStatus("أدخل عنوان API صحيحاً يبدأ بـ https://.", isError: true);
+            ShowStatus("يجب استخدام HTTPS، ويسمح بـ HTTP فقط عند الاتصال بخادم محلي على نفس الجهاز.", isError: true);
             return;
         }
 
