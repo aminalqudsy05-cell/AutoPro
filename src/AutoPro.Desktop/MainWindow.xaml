@@ -87,6 +87,9 @@
                             <Button Content="الحسابات والأقساط" Width="150" Height="38"
                                     Margin="10,0,0,0" Background="{StaticResource BrandBrush}"
                                     Foreground="White" BorderThickness="0" Click="AccountingButton_Click"/>
+                            <Button Content="التقارير" Width="100" Height="38"
+                                    Margin="10,0,0,0" Background="{StaticResource BrandBrush}"
+                                    Foreground="White" BorderThickness="0" Click="ReportsButton_Click"/>
                         </StackPanel>
                     </Grid>
                     <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,12">
