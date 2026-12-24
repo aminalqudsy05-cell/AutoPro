@@ -10,7 +10,7 @@ on:
       - '.github/workflows/generate-ef-migrations.yml'
 
 concurrency:
-  group: autopro-ef-migration-generation
+  group: autopro-ef-migration-generation-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
