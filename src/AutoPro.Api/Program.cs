@@ -171,6 +171,8 @@ await using (var startupScope = app.Services.CreateAsyncScope())
 }
 
 app.UseExceptionHandler();
+if (!app.Environment.IsDevelopment())
+    app.UseHsts();
 app.UseHttpsRedirection();
 app.UseRouting();
 app.UseRateLimiter();
@@ -436,6 +438,28 @@ vehicles.MapPatch("/{id:guid}/status", async (
     if (vehicle is null) return Results.NotFound();
     if (request.Status is VehicleStatus.Reserved or VehicleStatus.Sold)
         return Results.Conflict(new { message = "لا يمكن تعيين حالة محجوز أو مباعة يدوياً؛ استخدم عملية الحجز أو البيع." });
+
+    var hasActiveReservation = await db.VehicleReservations.AnyAsync(x =>
+        x.VehicleId == id &&
+        (x.Status == ReservationStatus.Pending || x.Status == ReservationStatus.Confirmed) &&
+        x.ExpiresAtUtc > DateTime.UtcNow, cancellationToken);
+    if (hasActiveReservation)
+        return Results.Conflict(new { message = "السيارة مرتبطة بحجز نشط؛ استخدم إجراءات الحجز أولاً." });
+
+    var latestConfirmedSaleId = await db.Sales
+        .Where(x => x.VehicleId == id && x.Status == SaleStatus.Confirmed)
+        .OrderByDescending(x => x.ConfirmedAtUtc)
+        .Select(x => (Guid?)x.Id)
+        .FirstOrDefaultAsync(cancellationToken);
+    if (latestConfirmedSaleId.HasValue)
+    {
+        var hasApprovedReturn = await db.VehicleReturns.AnyAsync(x =>
+            x.SaleId == latestConfirmedSaleId.Value && x.Status == VehicleReturnStatus.Approved,
+            cancellationToken);
+        if (!hasApprovedReturn || request.Status != VehicleStatus.Available)
+            return Results.Conflict(new { message = "السيارة المباعة لا تُعاد إلى المخزون إلا بعد اعتماد إرجاع البيع، ثم إنهاء فحص الصيانة." });
+    }
+
     try
     {
         vehicle.ChangeStatus(request.Status);
