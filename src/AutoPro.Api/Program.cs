@@ -400,6 +400,10 @@ vehicles.MapPut("/{id:guid}", async (
     var vin = string.IsNullOrWhiteSpace(request.Vin) ? null : request.Vin.Trim().ToUpperInvariant();
     if (vin is not null && await db.Vehicles.AnyAsync(x => x.Id != id && x.Vin == vin, cancellationToken))
         return Results.Conflict(new { message = "رقم الهيكل مسجل لسيارة أخرى." });
+    if (request.PurchasePrice != vehicle.PurchasePrice &&
+        (vehicle.Status != VehicleStatus.Available ||
+         await db.Purchases.AnyAsync(x => x.VehicleId == id && x.Status == PurchaseStatus.Received, cancellationToken)))
+        return Results.Conflict(new { message = "لا يمكن تعديل تكلفة شراء سيارة لها حركة شراء مستلمة أو خرجت من المخزون؛ استخدم قيد تسوية معتمد." });
 
     try
     {
@@ -430,6 +434,8 @@ vehicles.MapPatch("/{id:guid}/status", async (
 {
     var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
     if (vehicle is null) return Results.NotFound();
+    if (request.Status is VehicleStatus.Reserved or VehicleStatus.Sold)
+        return Results.Conflict(new { message = "لا يمكن تعيين حالة محجوز أو مباعة يدوياً؛ استخدم عملية الحجز أو البيع." });
     try
     {
         vehicle.ChangeStatus(request.Status);
@@ -441,6 +447,10 @@ vehicles.MapPatch("/{id:guid}/status", async (
     catch (ArgumentOutOfRangeException)
     {
         return Results.BadRequest(new { message = "حالة السيارة غير صحيحة." });
+    }
+    catch (InvalidOperationException ex)
+    {
+        return Results.Conflict(new { message = ex.Message });
     }
 }).RequireAuthorization("InventoryWrite");
 
@@ -500,7 +510,13 @@ vehicles.MapPost("/{id:guid}/images", async (
 
     await using var input = file.OpenReadStream();
     var header = new byte[12];
-    var headerLength = await input.ReadAsync(header.AsMemory(0, header.Length), cancellationToken);
+    var headerLength = 0;
+    while (headerLength < header.Length)
+    {
+        var read = await input.ReadAsync(header.AsMemory(headerLength), cancellationToken);
+        if (read == 0) break;
+        headerLength += read;
+    }
     if (!IsSupportedImageSignature(header, headerLength, file.ContentType))
         return Results.BadRequest(new { message = "محتوى الملف لا يطابق نوع الصورة المعلن." });
 
