@@ -5,6 +5,8 @@ using System.Text;
 using AutoPro.Infrastructure.Identity;
 using AutoPro.Domain.Inventory;
 using AutoPro.Domain.Common;
+using AutoPro.Domain.Commerce;
+using System.Data;
 using AutoPro.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
@@ -516,6 +518,146 @@ vehicles.MapDelete("/{id:guid}/images/{imageId:guid}", async (
 })
 .RequireAuthorization("InventoryWrite");
 
+var commerce = app.MapGroup("/api").WithTags("Sales and purchasing").RequireAuthorization();
+
+commerce.MapGet("/customers", async (AutoProDbContext db, CancellationToken ct) =>
+    Results.Ok(await db.Customers.AsNoTracking().OrderBy(x => x.Name)
+        .Select(x => new { x.Id, x.Name, x.Phone, x.Email, x.Address }).ToListAsync(ct)));
+
+commerce.MapPost("/customers", async (CustomerWriteRequest request, AutoProDbContext db, CancellationToken ct) =>
+{
+    try
+    {
+        var customer = new Customer(request.Name, request.Phone, request.Email, request.Address);
+        db.Customers.Add(customer);
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/customers/{customer.Id}", new { customer.Id, customer.Name, customer.Phone, customer.Email, customer.Address });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+commerce.MapGet("/suppliers", async (AutoProDbContext db, CancellationToken ct) =>
+    Results.Ok(await db.Suppliers.AsNoTracking().OrderBy(x => x.Name)
+        .Select(x => new { x.Id, x.Name, x.Phone, x.Email, x.Address }).ToListAsync(ct)));
+
+commerce.MapPost("/suppliers", async (SupplierWriteRequest request, AutoProDbContext db, CancellationToken ct) =>
+{
+    try
+    {
+        var supplier = new Supplier(request.Name, request.Phone, request.Email, request.Address);
+        db.Suppliers.Add(supplier);
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/suppliers/{supplier.Id}", new { supplier.Id, supplier.Name, supplier.Phone, supplier.Email, supplier.Address });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+commerce.MapGet("/purchases", async (AutoProDbContext db, CancellationToken ct) =>
+    Results.Ok(await db.Purchases.AsNoTracking().OrderByDescending(x => x.CreatedAtUtc)
+        .Select(x => new { x.Id, x.SupplierId, x.VehicleId, x.Amount, x.Reference, x.Status, x.CreatedAtUtc, x.ReceivedAtUtc }).ToListAsync(ct)));
+
+commerce.MapPost("/purchases", async (PurchaseWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    if (!await db.Suppliers.AnyAsync(x => x.Id == request.SupplierId, ct) ||
+        !await db.Vehicles.AnyAsync(x => x.Id == request.VehicleId, ct))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["purchase"] = ["المورد أو السيارة غير موجودة."] });
+    try
+    {
+        var purchase = new Purchase(request.SupplierId, request.VehicleId, request.Amount, request.Reference);
+        db.Purchases.Add(purchase);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Create", "Purchase", purchase.Id.ToString()));
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/purchases/{purchase.Id}", new { purchase.Id, purchase.SupplierId, purchase.VehicleId, purchase.Amount, purchase.Status });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+commerce.MapPost("/purchases/{id:guid}/receive", async (Guid id, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    var purchase = await db.Purchases.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (purchase is null) return Results.NotFound();
+    try
+    {
+        purchase.MarkReceived();
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Receive", "Purchase", id.ToString()));
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { purchase.Id, purchase.Status, purchase.ReceivedAtUtc });
+    }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+commerce.MapGet("/sales", async (AutoProDbContext db, CancellationToken ct) =>
+    Results.Ok(await db.Sales.AsNoTracking().OrderByDescending(x => x.CreatedAtUtc)
+        .Select(x => new { x.Id, x.CustomerId, x.VehicleId, x.Amount, x.Notes, x.Status, x.CreatedAtUtc, x.ConfirmedAtUtc }).ToListAsync(ct)));
+
+commerce.MapPost("/sales", async (SaleWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    var vehicle = await db.Vehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == request.VehicleId, ct);
+    if (vehicle is null) return Results.NotFound(new { message = "السيارة غير موجودة." });
+    if (vehicle.Status != VehicleStatus.Available) return Results.Conflict(new { message = "السيارة ليست متاحة للبيع." });
+    if (request.CustomerId.HasValue && !await db.Customers.AnyAsync(x => x.Id == request.CustomerId.Value, ct))
+        return Results.BadRequest(new { message = "العميل غير موجود." });
+    try
+    {
+        var sale = new Sale(request.VehicleId, request.Amount, request.CustomerId, request.Notes);
+        db.Sales.Add(sale);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Create", "Sale", sale.Id.ToString()));
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/sales/{sale.Id}", new { sale.Id, sale.VehicleId, sale.CustomerId, sale.Amount, sale.Status });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+commerce.MapPost("/sales/{id:guid}/confirm", async (Guid id, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+    var sale = await db.Sales.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (sale is null) return Results.NotFound();
+    if (sale.Status != SaleStatus.Draft) return Results.Conflict(new { message = "الفاتورة ليست مسودة قابلة للتأكيد." });
+    var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == sale.VehicleId, ct);
+    if (vehicle is null) return Results.Conflict(new { message = "السيارة المرتبطة بالبيع غير موجودة." });
+    if (vehicle.Status != VehicleStatus.Available ||
+        await db.Sales.AnyAsync(x => x.VehicleId == sale.VehicleId && x.Status == SaleStatus.Confirmed, ct))
+        return Results.Conflict(new { message = "تم بيع السيارة أو لم تعد متاحة؛ لا يمكن بيعها مرة أخرى." });
+
+    sale.Confirm();
+    vehicle.ChangeStatus(VehicleStatus.Sold);
+    var invoice = new Invoice(sale.Id, sale.Amount, $"INV-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid():N}"[..25]);
+    db.Invoices.Add(invoice);
+    db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Confirm", "Sale", sale.Id.ToString(), invoice.Number));
+    await db.SaveChangesAsync(ct);
+    await tx.CommitAsync(ct);
+    return Results.Ok(new { sale.Id, sale.Status, invoice.Id, invoice.Number, invoice.TotalAmount, invoice.Status });
+}).RequireAuthorization("InventoryWrite");
+
+commerce.MapGet("/invoices", async (AutoProDbContext db, CancellationToken ct) =>
+    Results.Ok(await db.Invoices.AsNoTracking().OrderByDescending(x => x.IssuedAtUtc)
+        .Select(x => new { x.Id, x.SaleId, x.Number, x.TotalAmount, x.PaidAmount, balance = x.TotalAmount - x.PaidAmount, x.Status, x.IssuedAtUtc }).ToListAsync(ct)));
+
+commerce.MapPost("/invoices/{id:guid}/payments", async (Guid id, PaymentWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+    var invoice = await db.Invoices.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (invoice is null) return Results.NotFound();
+    try
+    {
+        invoice.RegisterPayment(request.Amount);
+        var payment = new Payment(invoice.Id, request.Amount, request.Method, request.Reference);
+        db.Payments.Add(payment);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Payment", "Invoice", invoice.Id.ToString(), $"{payment.Amount} {payment.Method}"));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Results.Created($"/api/invoices/{id}/payments/{payment.Id}",
+            new { payment.Id, payment.InvoiceId, payment.Amount, payment.Method, invoice.PaidAmount, balance = invoice.TotalAmount - invoice.PaidAmount, invoice.Status });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+commerce.MapGet("/invoices/{id:guid}/payments", async (Guid id, AutoProDbContext db, CancellationToken ct) =>
+    Results.Ok(await db.Payments.AsNoTracking().Where(x => x.InvoiceId == id).OrderBy(x => x.PaidAtUtc)
+        .Select(x => new { x.Id, x.Amount, x.Method, x.Reference, x.PaidAtUtc }).ToListAsync(ct)));
+
 static bool IsSupportedImageSignature(byte[] header, int length, string contentType)
 {
     if (contentType == "image/jpeg")
@@ -572,3 +714,9 @@ public sealed record VehicleResponse(
     DateTime UpdatedAtUtc);
 
 public sealed record VehicleImageResponse(Guid Id, string FileName, string ContentType, long SizeBytes, DateTime CreatedAtUtc);
+
+public sealed record CustomerWriteRequest(string Name, string? Phone, string? Email, string? Address);
+public sealed record SupplierWriteRequest(string Name, string? Phone, string? Email, string? Address);
+public sealed record PurchaseWriteRequest(Guid SupplierId, Guid VehicleId, decimal Amount, string? Reference);
+public sealed record SaleWriteRequest(Guid VehicleId, decimal Amount, Guid? CustomerId, string? Notes);
+public sealed record PaymentWriteRequest(decimal Amount, string Method, string? Reference);
