@@ -52,6 +52,55 @@ public sealed class CommerceEntityTests
     }
 
     [Fact]
+    public void Invoice_TracksApprovedRefundsAgainstCollectedAmount()
+    {
+        var invoice = new Invoice(Guid.NewGuid(), 1000m, "INV-REFUND-01");
+        invoice.RegisterPayment(800m);
+        var retained = invoice.VoidForReturn(300m);
+        Assert.Equal(500m, retained);
+        Assert.Equal(0m, invoice.TotalAmount);
+        Assert.Equal(0m, invoice.PaidAmount);
+        Assert.Equal(InvoiceStatus.Refunded, invoice.Status);
+        Assert.Throws<InvalidOperationException>(() => invoice.VoidForReturn(1m));
+    }
+
+    [Fact]
+    public void Reservation_MustBeConfirmedBeforeCompletion()
+    {
+        var reservation = new VehicleReservation(Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow.AddDays(2));
+        Assert.Throws<InvalidOperationException>(() => reservation.Complete());
+        reservation.Confirm();
+        reservation.Complete();
+        Assert.Equal(ReservationStatus.Completed, reservation.Status);
+    }
+
+    [Fact]
+    public void Reservation_CannotHaveExpiryBeyondNinetyDays()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new VehicleReservation(Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow.AddDays(91)));
+    }
+
+    [Fact]
+    public void Contract_CanOnlyBeSignedOnce()
+    {
+        var contract = new VehicleContract(Guid.NewGuid(), "CTR-0001", "Terms and conditions");
+        contract.Sign();
+        Assert.Equal(ContractStatus.Signed, contract.Status);
+        Assert.Throws<InvalidOperationException>(() => contract.Sign());
+    }
+
+    [Fact]
+    public void Return_CanOnlyBeResolvedOnce()
+    {
+        var vehicleReturn = new VehicleReturn(Guid.NewGuid(), 500m, "Customer return request");
+        vehicleReturn.Approve("Inspected", 125m);
+        Assert.Equal(VehicleReturnStatus.Approved, vehicleReturn.Status);
+        Assert.Equal(125m, vehicleReturn.RetainedAmount);
+        Assert.Throws<InvalidOperationException>(() => vehicleReturn.Reject());
+    }
+
+    [Fact]
     public void Customer_RequiresName()
     {
         Assert.Throws<ArgumentException>(() => new Customer(" "));

@@ -689,6 +689,217 @@ commerce.MapGet("/invoices/{id:guid}/payments", async (Guid id, AutoProDbContext
     Results.Ok(await db.Payments.AsNoTracking().Where(x => x.InvoiceId == id).OrderBy(x => x.PaidAtUtc)
         .Select(x => new { x.Id, x.Amount, x.Method, x.Reference, x.PaidAtUtc }).ToListAsync(ct)));
 
+var lifecycle = app.MapGroup("/api").WithTags("Reservations, contracts and returns").RequireAuthorization();
+
+lifecycle.MapGet("/reservations", async (AutoProDbContext db, CancellationToken ct) =>
+    Results.Ok(await db.VehicleReservations.AsNoTracking().OrderByDescending(x => x.CreatedAtUtc)
+        .Select(x => new { x.Id, x.CustomerId, x.VehicleId, x.ExpiresAtUtc, x.DepositAmount, x.Notes, x.Status, x.CreatedAtUtc, x.ConfirmedAtUtc, x.CompletedAtUtc }).ToListAsync(ct)));
+
+lifecycle.MapPost("/reservations", async (ReservationWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+    if (!await db.Customers.AnyAsync(x => x.Id == request.CustomerId, ct))
+        return Results.BadRequest(new { message = "العميل غير موجود." });
+    var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == request.VehicleId, ct);
+    if (vehicle is null) return Results.NotFound(new { message = "السيارة غير موجودة." });
+    if (vehicle.Status != VehicleStatus.Available ||
+        await db.VehicleReservations.AnyAsync(x => x.VehicleId == request.VehicleId &&
+            (x.Status == ReservationStatus.Pending || x.Status == ReservationStatus.Confirmed) &&
+            x.ExpiresAtUtc > DateTime.UtcNow, ct))
+        return Results.Conflict(new { message = "السيارة غير متاحة للحجز." });
+    try
+    {
+        var reservation = new VehicleReservation(request.CustomerId, request.VehicleId, request.ExpiresAtUtc, request.DepositAmount, request.Notes);
+        vehicle.ChangeStatus(VehicleStatus.Reserved);
+        db.VehicleReservations.Add(reservation);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Create", "VehicleReservation", reservation.Id.ToString()));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Results.Created($"/api/reservations/{reservation.Id}", new { reservation.Id, reservation.CustomerId, reservation.VehicleId, reservation.ExpiresAtUtc, reservation.DepositAmount, reservation.Status });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+lifecycle.MapPost("/reservations/{id:guid}/confirm", async (Guid id, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    var reservation = await db.VehicleReservations.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (reservation is null) return Results.NotFound();
+    try
+    {
+        reservation.Confirm();
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Confirm", "VehicleReservation", id.ToString()));
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { reservation.Id, reservation.Status, reservation.ConfirmedAtUtc });
+    }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+lifecycle.MapPost("/reservations/{id:guid}/cancel", async (Guid id, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+    var reservation = await db.VehicleReservations.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (reservation is null) return Results.NotFound();
+    var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == reservation.VehicleId, ct);
+    try
+    {
+        reservation.Cancel();
+        if (vehicle?.Status == VehicleStatus.Reserved) vehicle.ChangeStatus(VehicleStatus.Available);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Cancel", "VehicleReservation", id.ToString()));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Results.Ok(new { reservation.Id, reservation.Status });
+    }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+lifecycle.MapPost("/reservations/{id:guid}/expire", async (Guid id, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+    var reservation = await db.VehicleReservations.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (reservation is null) return Results.NotFound();
+    var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == reservation.VehicleId, ct);
+    try
+    {
+        reservation.Expire();
+        if (vehicle?.Status == VehicleStatus.Reserved) vehicle.ChangeStatus(VehicleStatus.Available);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Expire", "VehicleReservation", id.ToString()));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Results.Ok(new { reservation.Id, reservation.Status });
+    }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+lifecycle.MapPost("/reservations/{id:guid}/complete-sale", async (Guid id, ReservationCompleteSaleRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+    var reservation = await db.VehicleReservations.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (reservation is null) return Results.NotFound();
+    var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == reservation.VehicleId, ct);
+    if (vehicle is null || vehicle.Status != VehicleStatus.Reserved)
+        return Results.Conflict(new { message = "السيارة لم تعد محجوزة لهذه العملية." });
+    if (reservation.Status != ReservationStatus.Confirmed || reservation.ExpiresAtUtc <= DateTime.UtcNow)
+        return Results.Conflict(new { message = "يجب تأكيد الحجز وأن يكون سارياً قبل إتمام البيع." });
+    if (reservation.DepositAmount > request.Amount)
+        return Results.BadRequest(new { message = "العربون لا يمكن أن يتجاوز سعر البيع." });
+    try
+    {
+        var sale = new Sale(vehicle.Id, request.Amount, reservation.CustomerId, request.Notes);
+        sale.Confirm();
+        vehicle.ChangeStatus(VehicleStatus.Sold);
+        reservation.Complete();
+        var invoice = new Invoice(sale.Id, sale.Amount, $"INV-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid():N}"[..25]);
+        db.Sales.Add(sale);
+        db.Invoices.Add(invoice);
+        if (reservation.DepositAmount > 0)
+        {
+            invoice.RegisterPayment(reservation.DepositAmount);
+            db.Payments.Add(new Payment(invoice.Id, reservation.DepositAmount, "ReservationDeposit", reservation.Id.ToString()));
+        }
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "CompleteSale", "VehicleReservation", id.ToString(), $"{invoice.Number}; deposit {reservation.DepositAmount}"));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Results.Ok(new { reservationId = reservation.Id, reservation.Status, saleId = sale.Id, invoiceId = invoice.Id, invoice.Number, invoice.TotalAmount, invoice.PaidAmount, balance = invoice.TotalAmount - invoice.PaidAmount });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+lifecycle.MapGet("/contracts", async (AutoProDbContext db, CancellationToken ct) =>
+    Results.Ok(await db.VehicleContracts.AsNoTracking().OrderByDescending(x => x.CreatedAtUtc)
+        .Select(x => new { x.Id, x.SaleId, x.Number, x.Terms, x.Status, x.CreatedAtUtc, x.SignedAtUtc }).ToListAsync(ct)));
+
+lifecycle.MapPost("/contracts", async (ContractWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    if (!await db.Sales.AnyAsync(x => x.Id == request.SaleId && x.Status == SaleStatus.Confirmed, ct))
+        return Results.BadRequest(new { message = "لا يمكن إنشاء عقد إلا لعملية بيع مؤكدة." });
+    try
+    {
+        var contract = new VehicleContract(request.SaleId, request.Number, request.Terms);
+        db.VehicleContracts.Add(contract);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Create", "VehicleContract", contract.Id.ToString(), contract.Number));
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/contracts/{contract.Id}", new { contract.Id, contract.SaleId, contract.Number, contract.Status });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+    catch (DbUpdateException) { return Results.Conflict(new { message = "يوجد عقد مسجل لهذه العملية أو رقم العقد مستخدم مسبقاً." }); }
+}).RequireAuthorization("InventoryWrite");
+
+lifecycle.MapPost("/contracts/{id:guid}/sign", async (Guid id, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    var contract = await db.VehicleContracts.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (contract is null) return Results.NotFound();
+    try
+    {
+        contract.Sign();
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Sign", "VehicleContract", id.ToString()));
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { contract.Id, contract.Status, contract.SignedAtUtc });
+    }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+lifecycle.MapGet("/returns", async (AutoProDbContext db, CancellationToken ct) =>
+    Results.Ok(await db.VehicleReturns.AsNoTracking().OrderByDescending(x => x.RequestedAtUtc)
+        .Select(x => new { x.Id, x.SaleId, x.RefundAmount, x.RetainedAmount, x.Reason, x.Status, x.RequestedAtUtc, x.ResolvedAtUtc, x.ResolutionNotes }).ToListAsync(ct)));
+
+lifecycle.MapPost("/returns", async (ReturnWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    var sale = await db.Sales.AsNoTracking().FirstOrDefaultAsync(x => x.Id == request.SaleId && x.Status == SaleStatus.Confirmed, ct);
+    if (sale is null) return Results.BadRequest(new { message = "عملية البيع غير موجودة أو غير مؤكدة." });
+    var invoice = await db.Invoices.AsNoTracking().FirstOrDefaultAsync(x => x.SaleId == request.SaleId, ct);
+    if (invoice is null || request.RefundAmount > invoice.PaidAmount)
+        return Results.BadRequest(new { message = "مبلغ الإرجاع لا يمكن أن يتجاوز المبلغ المحصل فعلياً." });
+    try
+    {
+        var vehicleReturn = new VehicleReturn(request.SaleId, request.RefundAmount, request.Reason);
+        db.VehicleReturns.Add(vehicleReturn);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Request", "VehicleReturn", vehicleReturn.Id.ToString()));
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/returns/{vehicleReturn.Id}", new { vehicleReturn.Id, vehicleReturn.SaleId, vehicleReturn.RefundAmount, vehicleReturn.Status });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+    catch (DbUpdateException) { return Results.Conflict(new { message = "يوجد طلب إرجاع سابق لهذه العملية." }); }
+}).RequireAuthorization("InventoryWrite");
+
+lifecycle.MapPost("/returns/{id:guid}/approve", async (Guid id, ResolutionRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+    var vehicleReturn = await db.VehicleReturns.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (vehicleReturn is null) return Results.NotFound();
+    var sale = await db.Sales.FirstOrDefaultAsync(x => x.Id == vehicleReturn.SaleId, ct);
+    var vehicle = sale is null ? null : await db.Vehicles.FirstOrDefaultAsync(x => x.Id == sale.VehicleId, ct);
+    var invoice = await db.Invoices.FirstOrDefaultAsync(x => x.SaleId == vehicleReturn.SaleId, ct);
+    if (vehicle is null || invoice is null) return Results.Conflict(new { message = "السيارة أو الفاتورة المرتبطة بعملية الإرجاع غير موجودة." });
+    try
+    {
+        var retainedAmount = invoice.VoidForReturn(vehicleReturn.RefundAmount);
+        vehicleReturn.Approve(request.Notes, retainedAmount);
+        vehicle.ChangeStatus(VehicleStatus.Maintenance);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Approve", "VehicleReturn", id.ToString(), $"Refund {vehicleReturn.RefundAmount}; retained {retainedAmount}; {request.Notes}"));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Results.Ok(new { vehicleReturn.Id, vehicleReturn.Status, vehicleReturn.ResolvedAtUtc, vehicleStatus = vehicle.Status });
+    }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+lifecycle.MapPost("/returns/{id:guid}/reject", async (Guid id, ResolutionRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    var vehicleReturn = await db.VehicleReturns.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (vehicleReturn is null) return Results.NotFound();
+    try
+    {
+        vehicleReturn.Reject(request.Notes);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Reject", "VehicleReturn", id.ToString(), request.Notes));
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { vehicleReturn.Id, vehicleReturn.Status, vehicleReturn.ResolvedAtUtc });
+    }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
 static bool IsSupportedImageSignature(byte[] header, int length, string contentType)
 {
     if (contentType == "image/jpeg")
@@ -751,3 +962,9 @@ public sealed record SupplierWriteRequest(string Name, string? Phone, string? Em
 public sealed record PurchaseWriteRequest(Guid SupplierId, Guid VehicleId, decimal Amount, string? Reference);
 public sealed record SaleWriteRequest(Guid VehicleId, decimal Amount, Guid? CustomerId, string? Notes);
 public sealed record PaymentWriteRequest(decimal Amount, string Method, string? Reference);
+
+public sealed record ReservationWriteRequest(Guid CustomerId, Guid VehicleId, DateTime ExpiresAtUtc, decimal DepositAmount, string? Notes);
+public sealed record ReservationCompleteSaleRequest(decimal Amount, string? Notes);
+public sealed record ContractWriteRequest(Guid SaleId, string Number, string Terms);
+public sealed record ReturnWriteRequest(Guid SaleId, decimal RefundAmount, string Reason);
+public sealed record ResolutionRequest(string? Notes);
