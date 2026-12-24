@@ -2,9 +2,9 @@ name: AUTO PRO - Build and Test
 
 on:
   push:
-    branches: [ main, phase-1-foundation ]
+    branches: [ main, phase-1-foundation, phase-2-vehicle-inventory ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, phase-1-foundation ]
 
 jobs:
   build-and-test:
