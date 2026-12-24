@@ -94,8 +94,9 @@ public sealed class CommerceEntityTests
     public void Return_CanOnlyBeResolvedOnce()
     {
         var vehicleReturn = new VehicleReturn(Guid.NewGuid(), 500m, "Customer return request");
-        vehicleReturn.Approve("Inspected");
+        vehicleReturn.Approve("Inspected", 125m);
         Assert.Equal(VehicleReturnStatus.Approved, vehicleReturn.Status);
+        Assert.Equal(125m, vehicleReturn.RetainedAmount);
         Assert.Throws<InvalidOperationException>(() => vehicleReturn.Reject());
     }
 
