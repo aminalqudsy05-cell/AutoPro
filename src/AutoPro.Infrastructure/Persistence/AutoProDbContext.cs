@@ -85,7 +85,7 @@ public sealed class AutoProDbContext(DbContextOptions<AutoProDbContext> options)
             entity.Property(x => x.Phone).HasMaxLength(30); entity.Property(x => x.Email).HasMaxLength(254);
             entity.Property(x => x.Address).HasMaxLength(500); entity.HasIndex(x => x.Name);
         });
-        modelBuilder.Entity<SupplierPayment>(entity =>
+        // Preserve supplier settlements as immutable financial history linked to the supplier.\n        modelBuilder.Entity<SupplierPayment>(entity =>
         {
             entity.ToTable("SupplierPayments"); entity.HasKey(x => x.Id);
             entity.Property(x => x.Amount).HasPrecision(18, 2);
