@@ -107,6 +107,97 @@ public partial class MainWindow : Window
     }
 
 
+
+    private async void EditVehicleButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (VehiclesGrid.SelectedItem is not VehicleRow selected || _apiUri is null)
+        {
+            InventoryStatusText.Text = "حدد سيارة من القائمة أولاً.";
+            return;
+        }
+
+        try
+        {
+            using var response = await Http.GetAsync(new Uri(_apiUri, $"/api/vehicles/{selected.Id}"));
+            if (!response.IsSuccessStatusCode)
+            {
+                InventoryStatusText.Text = $"تعذر تحميل بيانات السيارة. رمز الاستجابة: {(int)response.StatusCode}.";
+                return;
+            }
+
+            var details = await response.Content.ReadFromJsonAsync<VehicleDetailsResponse>();
+            if (details is null) return;
+            var draft = new VehicleDraft(details.Make, details.Model, details.ModelYear,
+                details.Condition, details.PurchasePrice, details.AskingPrice, details.Vin,
+                details.PlateNumber, details.Color, details.MileageKm, details.Notes);
+            var editor = new VehicleEditorWindow(draft) { Owner = this };
+            if (editor.ShowDialog() != true || editor.Draft is null) return;
+
+            using var update = await Http.PutAsJsonAsync(new Uri(_apiUri, $"/api/vehicles/{selected.Id}"), editor.Draft);
+            if (update.IsSuccessStatusCode)
+            {
+                InventoryStatusText.Text = "تم تحديث بيانات السيارة.";
+                await LoadVehiclesAsync(VehicleSearchTextBox.Text.Trim());
+            }
+            else
+            {
+                InventoryStatusText.Text = $"تعذر تحديث السيارة. رمز الاستجابة: {(int)update.StatusCode}.";
+            }
+        }
+        catch (HttpRequestException)
+        {
+            InventoryStatusText.Text = "تعذر الاتصال بالخادم أثناء تعديل السيارة.";
+        }
+        catch (TaskCanceledException)
+        {
+            InventoryStatusText.Text = "انتهت مهلة تعديل السيارة.";
+        }
+        catch (JsonException)
+        {
+            InventoryStatusText.Text = "تعذر قراءة بيانات السيارة من الخادم.";
+        }
+    }
+
+    private async void ChangeVehicleStatusButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (VehiclesGrid.SelectedItem is not VehicleRow selected || _apiUri is null)
+        {
+            InventoryStatusText.Text = "حدد سيارة من القائمة أولاً.";
+            return;
+        }
+
+        if (VehicleStatusComboBox.SelectedItem is not System.Windows.Controls.ComboBoxItem item ||
+            item.Tag is not string value || !int.TryParse(value, out var status))
+        {
+            InventoryStatusText.Text = "اختر حالة صحيحة للسيارة.";
+            return;
+        }
+
+        try
+        {
+            using var response = await Http.PatchAsJsonAsync(
+                new Uri(_apiUri, $"/api/vehicles/{selected.Id}/status"),
+                new VehicleStatusPayload(status));
+            if (response.IsSuccessStatusCode)
+            {
+                InventoryStatusText.Text = "تم تغيير حالة السيارة.";
+                await LoadVehiclesAsync(VehicleSearchTextBox.Text.Trim());
+            }
+            else
+            {
+                InventoryStatusText.Text = $"تعذر تغيير الحالة. رمز الاستجابة: {(int)response.StatusCode}.";
+            }
+        }
+        catch (HttpRequestException)
+        {
+            InventoryStatusText.Text = "تعذر الاتصال بالخادم أثناء تغيير الحالة.";
+        }
+        catch (TaskCanceledException)
+        {
+            InventoryStatusText.Text = "انتهت مهلة تغيير الحالة.";
+        }
+    }
+
     private async void AddVehicleButton_Click(object sender, RoutedEventArgs e)
     {
         var editor = new VehicleEditorWindow { Owner = this };
@@ -181,7 +272,7 @@ public partial class MainWindow : Window
             _vehicles.Clear();
             foreach (var vehicle in result?.Items ?? [])
                 _vehicles.Add(new VehicleRow(
-                    vehicle.Make, vehicle.Model, vehicle.ModelYear, vehicle.Vin,
+                    vehicle.Id, vehicle.Make, vehicle.Model, vehicle.ModelYear, vehicle.Vin,
                     StatusArabic(vehicle.Status), vehicle.AskingPrice.ToString("N2")));
 
             InventoryStatusText.Text = $"عدد السيارات المعروضة: {_vehicles.Count}";
@@ -218,7 +309,12 @@ public partial class MainWindow : Window
     }
 
     private sealed record LoginPayload(string Email, string Password);
+    private sealed record VehicleStatusPayload(int Status);
     private sealed record VehicleListResponse(List<VehicleApiItem> Items, int Page, int PageSize, int TotalCount);
-    private sealed record VehicleApiItem(string Make, string Model, int ModelYear, string? Vin, int Status, decimal AskingPrice);
-    private sealed record VehicleRow(string Make, string Model, int ModelYear, string? Vin, string StatusText, string AskingPrice);
+    private sealed record VehicleApiItem(Guid Id, string Make, string Model, int ModelYear, string? Vin, int Status, decimal AskingPrice);
+    private sealed record VehicleDetailsResponse(Guid Id, string Make, string Model, int ModelYear,
+        string? Vin, string? PlateNumber, string? Color, int MileageKm, int Condition,
+        int Status, decimal PurchasePrice, decimal AskingPrice, string? Notes,
+        DateTime CreatedAtUtc, DateTime UpdatedAtUtc);
+    private sealed record VehicleRow(Guid Id, string Make, string Model, int ModelYear, string? Vin, string StatusText, string AskingPrice);
 }
