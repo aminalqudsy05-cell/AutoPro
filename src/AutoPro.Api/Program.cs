@@ -323,6 +323,7 @@ var vehicles = app.MapGroup("/api/vehicles").WithTags("Vehicle inventory").Requi
 
 vehicles.MapGet("/", async (
     AutoProDbContext db,
+    ClaimsPrincipal principal,
     string? search,
     VehicleStatus? status,
     int page = 1,
@@ -342,11 +343,12 @@ vehicles.MapGet("/", async (
     if (status.HasValue) query = query.Where(x => x.Status == status.Value);
 
     var totalCount = await query.CountAsync(cancellationToken);
+    var canViewCost = principal.IsInRole("Admin") || principal.IsInRole("Manager");
     var items = await query.OrderByDescending(x => x.CreatedAtUtc)
         .Skip((page - 1) * pageSize).Take(pageSize)
         .Select(x => new VehicleResponse(x.Id, x.Make, x.Model, x.ModelYear, x.Vin,
             x.PlateNumber, x.Color, x.MileageKm, x.Condition, x.Status,
-            x.PurchasePrice, x.AskingPrice, x.Notes, x.CreatedAtUtc, x.UpdatedAtUtc))
+            canViewCost ? x.PurchasePrice : null, x.AskingPrice, x.Notes, x.CreatedAtUtc, x.UpdatedAtUtc))
         .ToListAsync(cancellationToken);
     return Results.Ok(new { items, page, pageSize, totalCount });
 });
@@ -355,7 +357,7 @@ vehicles.MapGet("/{id:guid}", async (Guid id, AutoProDbContext db, CancellationT
 {
     var x = await db.Vehicles.AsNoTracking().FirstOrDefaultAsync(v => v.Id == id, cancellationToken);
     return x is null ? Results.NotFound() : Results.Ok(ToVehicleResponse(x));
-});
+}).RequireAuthorization("InventoryWrite");
 
 vehicles.MapPost("/", async (
     VehicleWriteRequest request,
@@ -1356,7 +1358,7 @@ public sealed record VehicleResponse(
     int MileageKm,
     VehicleCondition Condition,
     VehicleStatus Status,
-    decimal PurchasePrice,
+    decimal? PurchasePrice,
     decimal AskingPrice,
     string? Notes,
     DateTime CreatedAtUtc,
