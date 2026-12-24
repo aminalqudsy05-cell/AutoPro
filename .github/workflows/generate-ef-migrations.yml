@@ -9,6 +9,10 @@ on:
       - 'src/AutoPro.Api/**'
       - '.github/workflows/generate-ef-migrations.yml'
 
+concurrency:
+  group: autopro-ef-migration-generation
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
