@@ -8,9 +8,23 @@ public partial class VehicleEditorWindow : Window
 {
     public VehicleDraft? Draft { get; private set; }
 
-    public VehicleEditorWindow()
+    public VehicleEditorWindow(VehicleDraft? initial = null)
     {
         InitializeComponent();
+        if (initial is null) return;
+
+        Title = "تعديل بيانات السيارة";
+        MakeTextBox.Text = initial.Make;
+        ModelTextBox.Text = initial.Model;
+        YearTextBox.Text = initial.ModelYear.ToString(CultureInfo.InvariantCulture);
+        ConditionComboBox.SelectedIndex = initial.Condition == 1 ? 1 : 0;
+        VinTextBox.Text = initial.Vin ?? string.Empty;
+        PlateTextBox.Text = initial.PlateNumber ?? string.Empty;
+        ColorTextBox.Text = initial.Color ?? string.Empty;
+        MileageTextBox.Text = initial.MileageKm.ToString(CultureInfo.InvariantCulture);
+        PurchasePriceTextBox.Text = initial.PurchasePrice.ToString(CultureInfo.InvariantCulture);
+        AskingPriceTextBox.Text = initial.AskingPrice.ToString(CultureInfo.InvariantCulture);
+        NotesTextBox.Text = initial.Notes ?? string.Empty;
     }
 
     private void SaveButton_Click(object sender, RoutedEventArgs e)
