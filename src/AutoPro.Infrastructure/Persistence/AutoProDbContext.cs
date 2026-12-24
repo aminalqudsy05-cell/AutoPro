@@ -12,6 +12,7 @@ public sealed class AutoProDbContext(DbContextOptions<AutoProDbContext> options)
 {
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<Vehicle> Vehicles => Set<Vehicle>();
+    public DbSet<VehicleImage> VehicleImages => Set<VehicleImage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -38,6 +39,18 @@ public sealed class AutoProDbContext(DbContextOptions<AutoProDbContext> options)
             entity.Property(x => x.PurchasePrice).HasPrecision(18, 2);
             entity.Property(x => x.AskingPrice).HasPrecision(18, 2);
             entity.HasIndex(x => new { x.Status, x.Make, x.ModelYear });
+        });
+
+        modelBuilder.Entity<VehicleImage>(entity =>
+        {
+            entity.ToTable("VehicleImages");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.FileName).HasMaxLength(255).IsRequired();
+            entity.Property(x => x.ContentType).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.StorageKey).HasMaxLength(120).IsRequired();
+            entity.HasIndex(x => x.StorageKey).IsUnique();
+            entity.HasIndex(x => x.VehicleId);
+            entity.HasOne<Vehicle>().WithMany().HasForeignKey(x => x.VehicleId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<AuditEntry>(entity =>
