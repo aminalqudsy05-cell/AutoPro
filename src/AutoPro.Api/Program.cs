@@ -589,6 +589,20 @@ commerce.MapPost("/purchases/{id:guid}/receive", async (Guid id, AutoProDbContex
     catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
 }).RequireAuthorization("InventoryWrite");
 
+commerce.MapPost("/purchases/{id:guid}/cancel", async (Guid id, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    var purchase = await db.Purchases.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (purchase is null) return Results.NotFound();
+    try
+    {
+        purchase.Cancel();
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Cancel", "Purchase", id.ToString()));
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { purchase.Id, purchase.Status });
+    }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
 commerce.MapGet("/sales", async (AutoProDbContext db, CancellationToken ct) =>
     Results.Ok(await db.Sales.AsNoTracking().OrderByDescending(x => x.CreatedAtUtc)
         .Select(x => new { x.Id, x.CustomerId, x.VehicleId, x.Amount, x.Notes, x.Status, x.CreatedAtUtc, x.ConfirmedAtUtc }).ToListAsync(ct)));
@@ -631,6 +645,20 @@ commerce.MapPost("/sales/{id:guid}/confirm", async (Guid id, AutoProDbContext db
     await db.SaveChangesAsync(ct);
     await tx.CommitAsync(ct);
     return Results.Ok(new { saleId = sale.Id, saleStatus = sale.Status, invoiceId = invoice.Id, invoice.Number, invoice.TotalAmount, invoiceStatus = invoice.Status });
+}).RequireAuthorization("InventoryWrite");
+
+commerce.MapPost("/sales/{id:guid}/cancel", async (Guid id, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    var sale = await db.Sales.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (sale is null) return Results.NotFound();
+    try
+    {
+        sale.Cancel();
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Cancel", "Sale", id.ToString()));
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { sale.Id, sale.Status });
+    }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
 }).RequireAuthorization("InventoryWrite");
 
 commerce.MapGet("/invoices", async (AutoProDbContext db, CancellationToken ct) =>
