@@ -2,7 +2,7 @@ name: Generate EF Core migrations
 
 on:
   push:
-    branches: [ phase-2-vehicle-inventory, phase-5-accounting-ledger ]
+    branches: [ phase-2-vehicle-inventory, phase-5-accounting-ledger, phase-6-automated-accounting ]
     paths:
       - 'src/AutoPro.Domain/**'
       - 'src/AutoPro.Infrastructure/**'
@@ -24,7 +24,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: phase-5-accounting-ledger
+          ref: ${{ github.ref_name }}
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -87,11 +87,11 @@ jobs:
           git commit -m "chore(data): commit generated EF Core migration"
           $pushed = $false
           for ($attempt = 1; $attempt -le 5; $attempt++) {
-            git fetch origin phase-5-accounting-ledger
-            if ($LASTEXITCODE -ne 0) { throw "Unable to fetch the latest phase two branch." }
-            git rebase origin/phase-5-accounting-ledger
+            git fetch origin ${{ github.ref_name }}
+            if ($LASTEXITCODE -ne 0) { throw "Unable to fetch the latest phase branch." }
+            git rebase origin/${{ github.ref_name }}
             if ($LASTEXITCODE -ne 0) { throw "Unable to rebase the generated migration." }
-            git push origin HEAD:phase-5-accounting-ledger
+            git push origin HEAD:${{ github.ref_name }}
             if ($LASTEXITCODE -eq 0) {
               $pushed = $true
               break
