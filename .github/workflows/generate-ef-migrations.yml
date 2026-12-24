@@ -1,0 +1,54 @@
+name: Generate EF Core migrations
+
+on:
+  push:
+    branches: [ phase-2-vehicle-inventory ]
+    paths:
+      - 'src/AutoPro.Domain/**'
+      - 'src/AutoPro.Infrastructure/**'
+      - 'src/AutoPro.Api/**'
+      - '.github/workflows/generate-ef-migrations.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    if: "!contains(github.event.head_commit.message, 'chore(data): commit generated EF Core migration')"
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: phase-2-vehicle-inventory
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install EF tool
+        run: dotnet tool install --global dotnet-ef --version 10.0.0
+      - name: Restore
+        run: dotnet restore ./AutoPro.sln
+      - name: Generate migration when missing
+        shell: pwsh
+        run: |
+          $migrationPath = "src/AutoPro.Infrastructure/Persistence/Migrations"
+          if (Test-Path $migrationPath) {
+            Write-Host "Migrations already exist; no generation required."
+            exit 0
+          }
+          dotnet ef migrations add InitialIdentityAndInventory --project src/AutoPro.Infrastructure/AutoPro.Infrastructure.csproj --startup-project src/AutoPro.Api/AutoPro.Api.csproj --output-dir Persistence/Migrations
+          if ($LASTEXITCODE -ne 0) { throw "EF Core migration generation failed." }
+      - name: Commit generated migration
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/AutoPro.Infrastructure/Persistence/Migrations
+          if (git diff --cached --quiet) {
+            Write-Host "No migration changes to commit."
+            exit 0
+          }
+          git commit -m "chore(data): commit generated EF Core migration"
+          git push origin HEAD:phase-2-vehicle-inventory
