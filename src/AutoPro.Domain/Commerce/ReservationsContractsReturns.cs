@@ -100,6 +100,7 @@ public sealed class VehicleReturn
     public Guid Id { get; private set; }
     public Guid SaleId { get; private set; }
     public decimal RefundAmount { get; private set; }
+    public decimal RetainedAmount { get; private set; }
     public string Reason { get; private set; } = string.Empty;
     public VehicleReturnStatus Status { get; private set; }
     public DateTime RequestedAtUtc { get; private set; }
@@ -117,10 +118,12 @@ public sealed class VehicleReturn
         Reason = reason.Trim(); Status = VehicleReturnStatus.Requested; RequestedAtUtc = DateTime.UtcNow;
     }
 
-    public void Approve(string? notes = null)
+    public void Approve(string? notes = null, decimal retainedAmount = 0)
     {
         if (Status != VehicleReturnStatus.Requested) throw new InvalidOperationException("Only requested returns can be approved.");
         if (notes?.Length > 1000) throw new ArgumentException("Resolution notes are too long.", nameof(notes));
+        if (retainedAmount < 0) throw new ArgumentOutOfRangeException(nameof(retainedAmount));
+        RetainedAmount = decimal.Round(retainedAmount, 2);
         Status = VehicleReturnStatus.Approved; ResolvedAtUtc = DateTime.UtcNow;
         ResolutionNotes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
     }
