@@ -687,6 +687,9 @@ commerce.MapPost("/invoices/{id:guid}/payments", async (Guid id, PaymentWriteReq
     try
     {
         invoice.RegisterPayment(request.Amount);
+        var installmentPlan = await db.InstallmentPlans.Include(x => x.Installments)
+            .FirstOrDefaultAsync(x => x.InvoiceId == invoice.Id, ct);
+        installmentPlan?.RegisterPayment(request.Amount);
         var payment = new Payment(invoice.Id, request.Amount, request.Method, request.Reference);
         db.Payments.Add(payment);
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Payment", "Invoice", invoice.Id.ToString(), $"{payment.Amount} {payment.Method}"));
