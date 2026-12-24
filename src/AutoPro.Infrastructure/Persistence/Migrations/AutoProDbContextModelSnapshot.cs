@@ -349,6 +349,10 @@ namespace AutoPro.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("ResolvedAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<decimal>("RetainedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<Guid>("SaleId")
                         .HasColumnType("uniqueidentifier");
 
