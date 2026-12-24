@@ -611,9 +611,14 @@ commerce.MapGet("/purchases", async (AutoProDbContext db, CancellationToken ct) 
 
 commerce.MapPost("/purchases", async (PurchaseWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
 {
-    if (!await db.Suppliers.AnyAsync(x => x.Id == request.SupplierId, ct) ||
-        !await db.Vehicles.AnyAsync(x => x.Id == request.VehicleId, ct))
-        return Results.ValidationProblem(new Dictionary<string, string[]> { ["purchase"] = ["المورد أو السيارة غير موجودة."] });
+    if (!await db.Suppliers.AnyAsync(x => x.Id == request.SupplierId, ct))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["supplier"] = ["المورد غير موجود."] });
+    var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == request.VehicleId, ct);
+    if (vehicle is null)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["vehicle"] = ["السيارة غير موجودة."] });
+    if (vehicle.Status != VehicleStatus.Available ||
+        await db.Purchases.AnyAsync(x => x.VehicleId == request.VehicleId && x.Status == PurchaseStatus.Received, ct))
+        return Results.Conflict(new { message = "لا يمكن إنشاء شراء لسيارة غير متاحة أو سبق استلام شرائها." });
     try
     {
         var purchase = new Purchase(request.SupplierId, request.VehicleId, request.Amount, request.Reference);
@@ -627,10 +632,13 @@ commerce.MapPost("/purchases", async (PurchaseWriteRequest request, AutoProDbCon
 
 commerce.MapPost("/purchases/{id:guid}/receive", async (Guid id, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
 {
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
     var purchase = await db.Purchases.FirstOrDefaultAsync(x => x.Id == id, ct);
     if (purchase is null) return Results.NotFound();
     var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == purchase.VehicleId, ct);
     if (vehicle is null) return Results.Conflict(new { message = "السيارة المرتبطة بالمشتريات غير موجودة." });
+    if (await db.Purchases.AnyAsync(x => x.Id != id && x.VehicleId == purchase.VehicleId && x.Status == PurchaseStatus.Received, ct))
+        return Results.Conflict(new { message = "سبق استلام عملية شراء لهذه السيارة." });
     try
     {
         vehicle.RecordPurchasePrice(purchase.Amount);
@@ -640,9 +648,11 @@ commerce.MapPost("/purchases/{id:guid}/receive", async (Guid id, AutoProDbContex
             ("2000", 0m, purchase.Amount, "إثبات مستحقات المورد"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Receive", "Purchase", id.ToString(), $"Vehicle {vehicle.Id}; cost {purchase.Amount}"));
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return Results.Ok(new { purchase.Id, purchase.Status, purchase.ReceivedAtUtc });
     }
     catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+    catch (DbUpdateException) { return Results.Conflict(new { message = "سبق استلام شراء لهذه السيارة أو تعذر حفظ العملية." }); }
 }).RequireAuthorization("InventoryWrite");
 
 commerce.MapPost("/purchases/{id:guid}/cancel", async (Guid id, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
