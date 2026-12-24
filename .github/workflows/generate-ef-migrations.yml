@@ -1,0 +1,99 @@
+name: Generate EF Core migrations
+
+on:
+  push:
+    branches: [ phase-2-vehicle-inventory ]
+    paths:
+      - 'src/AutoPro.Domain/**'
+      - 'src/AutoPro.Infrastructure/**'
+      - 'src/AutoPro.Api/**'
+      - '.github/workflows/generate-ef-migrations.yml'
+
+concurrency:
+  group: autopro-ef-migration-generation
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    if: "!contains(github.event.head_commit.message, 'chore(data): commit generated EF Core migration')"
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: phase-2-vehicle-inventory
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install EF tool
+        run: dotnet tool install --global dotnet-ef --version 10.0.16
+      - name: Restore
+        run: dotnet restore ./AutoPro.sln
+      - name: Generate migration when missing
+        shell: pwsh
+        run: |
+          $migrationPath = "src/AutoPro.Infrastructure/Persistence/Migrations"
+          New-Item -ItemType Directory -Force -Path $migrationPath | Out-Null
+          $pendingOutput = & dotnet ef migrations has-pending-model-changes --project src/AutoPro.Infrastructure/AutoPro.Infrastructure.csproj --startup-project src/AutoPro.Api/AutoPro.Api.csproj 2>&1
+          $pendingExitCode = $LASTEXITCODE
+          $pendingText = $pendingOutput | Out-String
+          $pendingOutput | ForEach-Object { Write-Host $_ }
+          if ($pendingText -match "No changes have been made to the model since the last migration") {
+            Write-Host "No schema changes detected."
+            exit 0
+          }
+          if ($pendingExitCode -ne 0 -and $pendingText -notmatch "Changes have been made to the model since the last migration") {
+            throw "Unable to determine whether an EF Core migration is required."
+          }
+
+          $migrationName = "AutoProSchemaUpdate_$(Get-Date -Format yyyyMMddHHmmss)"
+          $output = & dotnet ef migrations add $migrationName --project src/AutoPro.Infrastructure/AutoPro.Infrastructure.csproj --startup-project src/AutoPro.Api/AutoPro.Api.csproj --output-dir Persistence/Migrations 2>&1
+          $exitCode = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($exitCode -ne 0) {
+            if (($output | Out-String) -match "No changes have been made to the model since the last migration") {
+              Write-Host "No schema changes detected."
+              exit 0
+            }
+            throw "EF Core migration generation failed."
+          }
+
+          $generatedMigration = Get-ChildItem -Path $migrationPath -Filter "*_$migrationName.cs" | Select-Object -First 1
+          if ($null -eq $generatedMigration) { throw "Generated migration source file was not found." }
+          $generatedContent = Get-Content -Raw $generatedMigration.FullName
+          if ($generatedContent -notmatch "migrationBuilder\.\w+") {
+            Write-Host "Generated migration contains no schema operations; removing it."
+            dotnet ef migrations remove --force --project src/AutoPro.Infrastructure/AutoPro.Infrastructure.csproj --startup-project src/AutoPro.Api/AutoPro.Api.csproj
+            if ($LASTEXITCODE -ne 0) { throw "Unable to remove empty EF Core migration." }
+            exit 0
+          }
+      - name: Commit generated migration
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/AutoPro.Infrastructure/Persistence/Migrations
+          if (git diff --cached --quiet) {
+            Write-Host "No migration changes to commit."
+            exit 0
+          }
+          git commit -m "chore(data): commit generated EF Core migration"
+          $pushed = $false
+          for ($attempt = 1; $attempt -le 5; $attempt++) {
+            git fetch origin phase-2-vehicle-inventory
+            if ($LASTEXITCODE -ne 0) { throw "Unable to fetch the latest phase two branch." }
+            git rebase origin/phase-2-vehicle-inventory
+            if ($LASTEXITCODE -ne 0) { throw "Unable to rebase the generated migration." }
+            git push origin HEAD:phase-2-vehicle-inventory
+            if ($LASTEXITCODE -eq 0) {
+              $pushed = $true
+              break
+            }
+            Write-Host "Branch changed during push attempt $attempt; retrying with the latest head."
+          }
+          if (-not $pushed) { throw "Unable to push the generated migration after five attempts." }
