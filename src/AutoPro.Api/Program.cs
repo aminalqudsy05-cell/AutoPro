@@ -576,10 +576,13 @@ commerce.MapPost("/purchases/{id:guid}/receive", async (Guid id, AutoProDbContex
 {
     var purchase = await db.Purchases.FirstOrDefaultAsync(x => x.Id == id, ct);
     if (purchase is null) return Results.NotFound();
+    var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == purchase.VehicleId, ct);
+    if (vehicle is null) return Results.Conflict(new { message = "السيارة المرتبطة بالمشتريات غير موجودة." });
     try
     {
+        vehicle.RecordPurchasePrice(purchase.Amount);
         purchase.MarkReceived();
-        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Receive", "Purchase", id.ToString()));
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Receive", "Purchase", id.ToString(), $"Vehicle {vehicle.Id}; cost {purchase.Amount}"));
         await db.SaveChangesAsync(ct);
         return Results.Ok(new { purchase.Id, purchase.Status, purchase.ReceivedAtUtc });
     }
