@@ -29,7 +29,7 @@ public sealed class VehicleReservation
         if (depositAmount < 0) throw new ArgumentOutOfRangeException(nameof(depositAmount));
         if (notes?.Length > 1000) throw new ArgumentException("Reservation notes are too long.", nameof(notes));
         Id = Guid.NewGuid(); CustomerId = customerId; VehicleId = vehicleId; ExpiresAtUtc = expiresAtUtc;
-        DepositAmount = decimal.Round(depositAmount, 2); Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
+        DepositAmount = decimal.Round(depositAmount, 2, MidpointRounding.AwayFromZero); Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
         Status = ReservationStatus.Pending; CreatedAtUtc = DateTime.UtcNow;
     }
 
@@ -114,7 +114,9 @@ public sealed class VehicleReturn
         if (saleId == Guid.Empty) throw new ArgumentException("Sale is required.", nameof(saleId));
         if (refundAmount <= 0) throw new ArgumentOutOfRangeException(nameof(refundAmount));
         if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 2000) throw new ArgumentException("A return reason is required.", nameof(reason));
-        Id = Guid.NewGuid(); SaleId = saleId; RefundAmount = decimal.Round(refundAmount, 2);
+        var normalizedRefund = decimal.Round(refundAmount, 2, MidpointRounding.AwayFromZero);
+        if (normalizedRefund <= 0) throw new ArgumentOutOfRangeException(nameof(refundAmount), "Refund amount must be at least 0.01.");
+        Id = Guid.NewGuid(); SaleId = saleId; RefundAmount = normalizedRefund;
         Reason = reason.Trim(); Status = VehicleReturnStatus.Requested; RequestedAtUtc = DateTime.UtcNow;
     }
 
