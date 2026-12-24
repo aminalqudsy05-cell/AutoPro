@@ -58,10 +58,11 @@ public sealed class CommerceEntityTests
         invoice.RegisterPayment(800m);
         var retained = invoice.VoidForReturn(300m);
         Assert.Equal(500m, retained);
-        Assert.Equal(0m, invoice.TotalAmount);
-        Assert.Equal(0m, invoice.PaidAmount);
+        Assert.Equal(1000m, invoice.TotalAmount);
+        Assert.Equal(800m, invoice.PaidAmount);
         Assert.Equal(InvoiceStatus.Refunded, invoice.Status);
         Assert.Throws<InvalidOperationException>(() => invoice.VoidForReturn(1m));
+        Assert.Throws<InvalidOperationException>(() => invoice.RegisterPayment(1m));
     }
 
     [Fact]
