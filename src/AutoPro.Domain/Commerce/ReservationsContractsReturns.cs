@@ -29,7 +29,10 @@ public sealed class VehicleReservation
         if (depositAmount < 0) throw new ArgumentOutOfRangeException(nameof(depositAmount));
         if (notes?.Length > 1000) throw new ArgumentException("Reservation notes are too long.", nameof(notes));
         Id = Guid.NewGuid(); CustomerId = customerId; VehicleId = vehicleId; ExpiresAtUtc = expiresAtUtc;
-        DepositAmount = decimal.Round(depositAmount, 2, MidpointRounding.AwayFromZero); Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
+        var normalizedDeposit = decimal.Round(depositAmount, 2, MidpointRounding.AwayFromZero);
+        if (depositAmount > 0 && normalizedDeposit <= 0)
+            throw new ArgumentOutOfRangeException(nameof(depositAmount), "Deposit must be at least 0.01.");
+        DepositAmount = normalizedDeposit; Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
         Status = ReservationStatus.Pending; CreatedAtUtc = DateTime.UtcNow;
     }
 
