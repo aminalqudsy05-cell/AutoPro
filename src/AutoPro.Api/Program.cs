@@ -1465,7 +1465,8 @@ public sealed record VehicleResponse(
 public sealed record VehicleImageResponse(Guid Id, string FileName, string ContentType, long SizeBytes, DateTime CreatedAtUtc);
 
 public sealed record CustomerWriteRequest(string Name, string? Phone, string? Email, string? Address);
-public sealed record SupplierWriteRequest(string Name, string? Phone, string? Email, string? Address);\npublic sealed record SupplierPaymentWriteRequest(decimal Amount, string Method, string? Reference);
+public sealed record SupplierWriteRequest(string Name, string? Phone, string? Email, string? Address);
+public sealed record SupplierPaymentWriteRequest(decimal Amount, string Method, string? Reference);
 public sealed record PurchaseWriteRequest(Guid SupplierId, Guid VehicleId, decimal Amount, string? Reference);
 public sealed record SaleWriteRequest(Guid VehicleId, decimal Amount, Guid? CustomerId, string? Notes);
 public sealed record PaymentWriteRequest(decimal Amount, string Method, string? Reference);
