@@ -1078,6 +1078,8 @@ accounting.MapPost("/accounts/{id:guid}/deactivate", async (Guid id, AutoProDbCo
 {
     var account = await db.LedgerAccounts.FirstOrDefaultAsync(x => x.Id == id, ct);
     if (account is null) return Results.NotFound();
+    if (new[] { "1000", "1100", "1200", "2000", "2100", "3000", "4000", "4100", "5000" }.Contains(account.Code))
+        return Results.Conflict(new { message = "لا يمكن إيقاف حساب نظام أساسي تعتمد عليه العمليات الآلية." });
     if (await db.Cashboxes.AnyAsync(x => x.LedgerAccountId == id && x.IsActive, ct))
         return Results.Conflict(new { message = "لا يمكن إيقاف حساب مرتبط بصندوق نشط." });
     account.Deactivate();
@@ -1093,8 +1095,9 @@ accounting.MapGet("/cashboxes", async (AutoProDbContext db, CancellationToken ct
 accounting.MapPost("/cashboxes", async (CashboxWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
 {
     var account = await db.LedgerAccounts.FirstOrDefaultAsync(x => x.Id == request.LedgerAccountId && x.IsActive, ct);
-    if (account is null || account.Type != LedgerAccountType.Asset)
-        return Results.BadRequest(new { message = "اختر حساب أصول نشطاً للصندوق." });
+    if (account is null || account.Type != LedgerAccountType.Asset ||
+        !account.Code.StartsWith("10", StringComparison.Ordinal))
+        return Results.BadRequest(new { message = "اختر حساب نقدية أو بنك نشطاً (رمز حساب يبدأ بـ 10) للصندوق." });
     try
     {
         var cashbox = new Cashbox(request.Name, request.LedgerAccountId, request.CurrencyCode ?? "YER");
