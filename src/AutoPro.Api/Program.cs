@@ -862,12 +862,14 @@ lifecycle.MapPost("/returns/{id:guid}/approve", async (Guid id, ResolutionReques
     if (vehicleReturn is null) return Results.NotFound();
     var sale = await db.Sales.FirstOrDefaultAsync(x => x.Id == vehicleReturn.SaleId, ct);
     var vehicle = sale is null ? null : await db.Vehicles.FirstOrDefaultAsync(x => x.Id == sale.VehicleId, ct);
-    if (vehicle is null) return Results.Conflict(new { message = "السيارة المرتبطة بعملية الإرجاع غير موجودة." });
+    var invoice = await db.Invoices.FirstOrDefaultAsync(x => x.SaleId == vehicleReturn.SaleId, ct);
+    if (vehicle is null || invoice is null) return Results.Conflict(new { message = "السيارة أو الفاتورة المرتبطة بعملية الإرجاع غير موجودة." });
     try
     {
+        invoice.RegisterRefund(vehicleReturn.RefundAmount);
         vehicleReturn.Approve(request.Notes);
         vehicle.ChangeStatus(VehicleStatus.Maintenance);
-        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Approve", "VehicleReturn", id.ToString(), request.Notes));
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Approve", "VehicleReturn", id.ToString(), $"Refund {vehicleReturn.RefundAmount}; {request.Notes}"));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return Results.Ok(new { vehicleReturn.Id, vehicleReturn.Status, vehicleReturn.ResolvedAtUtc, vehicle.Status });
