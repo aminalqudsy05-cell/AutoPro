@@ -117,6 +117,7 @@ await using (var startupScope = app.Services.CreateAsyncScope())
         new LedgerAccount("1100", "العملاء / الذمم المدينة", LedgerAccountType.Asset),
         new LedgerAccount("1200", "مخزون السيارات", LedgerAccountType.Asset),
         new LedgerAccount("2000", "الموردون / الذمم الدائنة", LedgerAccountType.Liability),
+        new LedgerAccount("2100", "عربون العملاء / التزامات الحجوزات", LedgerAccountType.Liability),
         new LedgerAccount("3000", "رأس المال", LedgerAccountType.Equity),
         new LedgerAccount("4000", "إيرادات المبيعات", LedgerAccountType.Revenue),
         new LedgerAccount("4100", "إيرادات المبالغ المحتفظ بها من المرتجعات", LedgerAccountType.Revenue),
@@ -820,6 +821,10 @@ lifecycle.MapPost("/reservations", async (ReservationWriteRequest request, AutoP
         var reservation = new VehicleReservation(request.CustomerId, request.VehicleId, request.ExpiresAtUtc, request.DepositAmount, request.Notes);
         vehicle.ChangeStatus(VehicleStatus.Reserved);
         db.VehicleReservations.Add(reservation);
+        if (reservation.DepositAmount > 0)
+            await PostAutomaticJournalAsync(db, $"RD-{reservation.Id:N}", $"استلام عربون الحجز {reservation.Id}",
+                ct, ("1000", reservation.DepositAmount, 0m, "استلام عربون قابل للاسترداد"),
+                ("2100", 0m, reservation.DepositAmount, "إثبات التزام عربون العميل"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Create", "VehicleReservation", reservation.Id.ToString()));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -852,6 +857,11 @@ lifecycle.MapPost("/reservations/{id:guid}/cancel", async (Guid id, AutoProDbCon
     {
         reservation.Cancel();
         if (vehicle?.Status == VehicleStatus.Reserved) vehicle.ChangeStatus(VehicleStatus.Available);
+        if (reservation.DepositAmount > 0 &&
+            await db.JournalEntries.AnyAsync(x => x.Number == $"RD-{reservation.Id:N}", ct))
+            await PostAutomaticJournalAsync(db, $"RF-{reservation.Id:N}", $"رد عربون الحجز الملغى {reservation.Id}",
+                ct, ("2100", reservation.DepositAmount, 0m, "إلغاء التزام عربون العميل"),
+                ("1000", 0m, reservation.DepositAmount, "رد العربون إلى العميل"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Cancel", "VehicleReservation", id.ToString()));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -870,6 +880,11 @@ lifecycle.MapPost("/reservations/{id:guid}/expire", async (Guid id, AutoProDbCon
     {
         reservation.Expire();
         if (vehicle?.Status == VehicleStatus.Reserved) vehicle.ChangeStatus(VehicleStatus.Available);
+        if (reservation.DepositAmount > 0 &&
+            await db.JournalEntries.AnyAsync(x => x.Number == $"RD-{reservation.Id:N}", ct))
+            await PostAutomaticJournalAsync(db, $"RF-{reservation.Id:N}", $"رد عربون الحجز المنتهي {reservation.Id}",
+                ct, ("2100", reservation.DepositAmount, 0m, "إلغاء التزام عربون العميل"),
+                ("1000", 0m, reservation.DepositAmount, "رد العربون إلى العميل"));
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Expire", "VehicleReservation", id.ToString()));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -904,9 +919,15 @@ lifecycle.MapPost("/reservations/{id:guid}/complete-sale", async (Guid id, Reser
             invoice.RegisterPayment(reservation.DepositAmount);
             var depositPayment = new Payment(invoice.Id, reservation.DepositAmount, "ReservationDeposit", reservation.Id.ToString());
             db.Payments.Add(depositPayment);
-            await PostAutomaticJournalAsync(db, $"AM-{depositPayment.Id:N}", $"تحصيل عربون الحجز {reservation.Id}",
-                ct, ("1000", reservation.DepositAmount, 0m, "استلام عربون الحجز"),
-                ("1100", 0m, reservation.DepositAmount, "تخفيض ذمم العميل"));
+            var depositWasCollected = await db.JournalEntries.AnyAsync(x => x.Number == $"RD-{reservation.Id:N}", ct);
+            if (depositWasCollected)
+                await PostAutomaticJournalAsync(db, $"RC-{depositPayment.Id:N}", $"تحويل عربون الحجز إلى دفعة فاتورة {reservation.Id}",
+                    ct, ("2100", reservation.DepositAmount, 0m, "إقفال التزام عربون العميل"),
+                    ("1100", 0m, reservation.DepositAmount, "تخفيض ذمم العميل بالعربون"));
+            else
+                await PostAutomaticJournalAsync(db, $"AM-{depositPayment.Id:N}", $"تسجيل عربون قديم عند إتمام الحجز {reservation.Id}",
+                    ct, ("1000", reservation.DepositAmount, 0m, "تسجيل تحصيل العربون"),
+                    ("1100", 0m, reservation.DepositAmount, "تخفيض ذمم العميل"));
         }
         await PostAutomaticJournalAsync(db, $"AS-{sale.Id:N}", $"تأكيد بيع السيارة المحجوزة {vehicle.Make} {vehicle.Model}",
             ct, ("1100", sale.Amount, 0m, "إثبات ذمة العميل"),
