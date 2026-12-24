@@ -87,6 +87,7 @@ builder.Services
     });
 builder.Services.AddAuthorization(options =>
 {
+    options.AddPolicy("ManagementRead", policy => policy.RequireRole("Admin", "Manager"));
     options.AddPolicy("InventoryWrite", policy => policy.RequireRole("Admin", "Manager"));
 });
 
@@ -597,7 +598,7 @@ vehicles.MapDelete("/{id:guid}/images/{imageId:guid}", async (
 })
 .RequireAuthorization("InventoryWrite");
 
-var commerce = app.MapGroup("/api").WithTags("Sales and purchasing").RequireAuthorization();
+var commerce = app.MapGroup("/api").WithTags("Sales and purchasing").RequireAuthorization("ManagementRead");
 
 commerce.MapGet("/customers", async (AutoProDbContext db, CancellationToken ct) =>
     Results.Ok(await db.Customers.AsNoTracking().OrderBy(x => x.Name)
@@ -794,7 +795,7 @@ commerce.MapGet("/invoices/{id:guid}/payments", async (Guid id, AutoProDbContext
     Results.Ok(await db.Payments.AsNoTracking().Where(x => x.InvoiceId == id).OrderBy(x => x.PaidAtUtc)
         .Select(x => new { x.Id, x.Amount, x.Method, x.Reference, x.PaidAtUtc }).ToListAsync(ct)));
 
-var lifecycle = app.MapGroup("/api").WithTags("Reservations, contracts and returns").RequireAuthorization();
+var lifecycle = app.MapGroup("/api").WithTags("Reservations, contracts and returns").RequireAuthorization("ManagementRead");
 
 lifecycle.MapGet("/reservations", async (AutoProDbContext db, CancellationToken ct) =>
     Results.Ok(await db.VehicleReservations.AsNoTracking().OrderByDescending(x => x.CreatedAtUtc)
@@ -1030,7 +1031,7 @@ lifecycle.MapPost("/returns/{id:guid}/reject", async (Guid id, ResolutionRequest
     catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
 }).RequireAuthorization("InventoryWrite");
 
-var accounting = app.MapGroup("/api").WithTags("Accounting and ledger").RequireAuthorization();
+var accounting = app.MapGroup("/api").WithTags("Accounting and ledger").RequireAuthorization("ManagementRead");
 
 accounting.MapGet("/accounts", async (AutoProDbContext db, CancellationToken ct) =>
     Results.Ok(await db.LedgerAccounts.AsNoTracking().OrderBy(x => x.Code)
@@ -1225,7 +1226,7 @@ static async Task PostAutomaticJournalAsync(
 }
 
 
-var reports = app.MapGroup("/api/reports").WithTags("Reports").RequireAuthorization();
+var reports = app.MapGroup("/api/reports").WithTags("Reports").RequireAuthorization("ManagementRead");
 
 reports.MapGet("/summary", async (AutoProDbContext db, DateTime? from, DateTime? to, CancellationToken ct) =>
 {
