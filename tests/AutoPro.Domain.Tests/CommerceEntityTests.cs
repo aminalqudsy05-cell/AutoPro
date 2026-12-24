@@ -137,4 +137,25 @@ public sealed class CommerceEntityTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new Payment(Guid.NewGuid(), 0m, "Cash"));
     }
+
+    [Fact]
+    public void SupplierPayment_NormalizesMoneyAndTrimsDetails()
+    {
+        var supplierId = Guid.NewGuid();
+        var payment = new SupplierPayment(supplierId, 12.345m, " Cash ", " REF-1 ");
+        Assert.Equal(supplierId, payment.SupplierId);
+        Assert.Equal(12.35m, payment.Amount);
+        Assert.Equal("Cash", payment.Method);
+        Assert.Equal("REF-1", payment.Reference);
+    }
+
+    [Fact]
+    public void SupplierPayment_RejectsInvalidValues()
+    {
+        Assert.Throws<ArgumentException>(() => new SupplierPayment(Guid.Empty, 10m, "Cash"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SupplierPayment(Guid.NewGuid(), 0.004m, "Cash"));
+        Assert.Throws<ArgumentException>(() => new SupplierPayment(Guid.NewGuid(), 10m, " "));
+        Assert.Throws<ArgumentException>(() => new SupplierPayment(Guid.NewGuid(), 10m, new string('x', 41)));
+    }
+
 }
