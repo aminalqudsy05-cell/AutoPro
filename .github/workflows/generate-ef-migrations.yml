@@ -38,12 +38,18 @@ jobs:
         shell: pwsh
         run: |
           $migrationPath = "src/AutoPro.Infrastructure/Persistence/Migrations"
-          if (Test-Path $migrationPath) {
-            Write-Host "Migrations already exist; no generation required."
-            exit 0
+          New-Item -ItemType Directory -Force -Path $migrationPath | Out-Null
+          $migrationName = "AutoProSchemaUpdate_$(Get-Date -Format yyyyMMddHHmmss)"
+          $output = & dotnet ef migrations add $migrationName --project src/AutoPro.Infrastructure/AutoPro.Infrastructure.csproj --startup-project src/AutoPro.Api/AutoPro.Api.csproj --output-dir Persistence/Migrations 2>&1
+          $exitCode = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($exitCode -ne 0) {
+            if (($output | Out-String) -match "No changes have been made to the model since the last migration") {
+              Write-Host "No schema changes detected."
+              exit 0
+            }
+            throw "EF Core migration generation failed."
           }
-          dotnet ef migrations add InitialIdentityAndInventory --project src/AutoPro.Infrastructure/AutoPro.Infrastructure.csproj --startup-project src/AutoPro.Api/AutoPro.Api.csproj --output-dir Persistence/Migrations
-          if ($LASTEXITCODE -ne 0) { throw "EF Core migration generation failed." }
       - name: Commit generated migration
         shell: pwsh
         run: |
