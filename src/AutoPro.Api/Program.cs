@@ -841,7 +841,7 @@ lifecycle.MapPost("/contracts/{id:guid}/sign", async (Guid id, AutoProDbContext 
 
 lifecycle.MapGet("/returns", async (AutoProDbContext db, CancellationToken ct) =>
     Results.Ok(await db.VehicleReturns.AsNoTracking().OrderByDescending(x => x.RequestedAtUtc)
-        .Select(x => new { x.Id, x.SaleId, x.RefundAmount, x.Reason, x.Status, x.RequestedAtUtc, x.ResolvedAtUtc, x.ResolutionNotes }).ToListAsync(ct)));
+        .Select(x => new { x.Id, x.SaleId, x.RefundAmount, x.RetainedAmount, x.Reason, x.Status, x.RequestedAtUtc, x.ResolvedAtUtc, x.ResolutionNotes }).ToListAsync(ct)));
 
 lifecycle.MapPost("/returns", async (ReturnWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
 {
@@ -873,10 +873,10 @@ lifecycle.MapPost("/returns/{id:guid}/approve", async (Guid id, ResolutionReques
     if (vehicle is null || invoice is null) return Results.Conflict(new { message = "السيارة أو الفاتورة المرتبطة بعملية الإرجاع غير موجودة." });
     try
     {
-        invoice.RegisterRefund(vehicleReturn.RefundAmount);
-        vehicleReturn.Approve(request.Notes);
+        var retainedAmount = invoice.VoidForReturn(vehicleReturn.RefundAmount);
+        vehicleReturn.Approve(request.Notes, retainedAmount);
         vehicle.ChangeStatus(VehicleStatus.Maintenance);
-        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Approve", "VehicleReturn", id.ToString(), $"Refund {vehicleReturn.RefundAmount}; {request.Notes}"));
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Approve", "VehicleReturn", id.ToString(), $"Refund {vehicleReturn.RefundAmount}; retained {retainedAmount}; {request.Notes}"));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return Results.Ok(new { vehicleReturn.Id, vehicleReturn.Status, vehicleReturn.ResolvedAtUtc, vehicleStatus = vehicle.Status });
