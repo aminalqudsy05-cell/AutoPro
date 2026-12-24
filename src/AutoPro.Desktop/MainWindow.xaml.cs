@@ -110,6 +110,18 @@ public partial class MainWindow : Window
 
 
 
+    private void CommerceButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_apiUri is null || string.IsNullOrWhiteSpace(AccessToken))
+        {
+            InventoryStatusText.Text = "يرجى تسجيل الدخول أولاً.";
+            return;
+        }
+
+        var window = new CommerceWindow(_apiUri, AccessToken) { Owner = this };
+        window.ShowDialog();
+    }
+
     private async void UploadVehicleImageButton_Click(object sender, RoutedEventArgs e)
     {
         if (VehiclesGrid.SelectedItem is not VehicleRow selected || _apiUri is null)
