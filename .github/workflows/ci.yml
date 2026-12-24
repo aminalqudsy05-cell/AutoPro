@@ -18,6 +18,8 @@ jobs:
           dotnet-version: 10.0.x
       - name: Restore
         run: dotnet restore ./AutoPro.sln
+      - name: Audit NuGet dependencies
+        run: dotnet list ./AutoPro.sln package --vulnerable --include-transitive
       - name: Build
         run: dotnet build ./AutoPro.sln --configuration Release --no-restore
       - name: Test
