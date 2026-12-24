@@ -71,6 +71,8 @@ public sealed class Vehicle
     {
         if (string.IsNullOrWhiteSpace(make)) throw new ArgumentException("Vehicle make is required.", nameof(make));
         if (string.IsNullOrWhiteSpace(model)) throw new ArgumentException("Vehicle model is required.", nameof(model));
+        if (make.Trim().Length > 100) throw new ArgumentException("Vehicle make cannot exceed 100 characters.", nameof(make));
+        if (model.Trim().Length > 100) throw new ArgumentException("Vehicle model cannot exceed 100 characters.", nameof(model));
         if (modelYear < 1886 || modelYear > DateTime.UtcNow.Year + 1)
             throw new ArgumentOutOfRangeException(nameof(modelYear), "Model year is outside the supported range.");
         if (!Enum.IsDefined(condition)) throw new ArgumentOutOfRangeException(nameof(condition));
