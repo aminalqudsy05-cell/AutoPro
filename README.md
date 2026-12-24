@@ -35,11 +35,13 @@
 
 - عيّن سلسلة الاتصال عبر `ConnectionStrings__AutoPro` أو إعدادات البيئة.
 - عيّن مفتاح JWT سرياً بطول لا يقل عن 32 بايت عبر `JWT__KEY`؛ لا تضع المفتاح في المستودع.
+- عند أول تشغيل، يطبّق API ترحيلات EF Core تلقائياً ويجهز أدوار `Admin` و`Manager` و`User`.
+- لإنشاء مدير النظام الأول، عيّن `BOOTSTRAP_ADMIN_EMAIL` و`BOOTSTRAP_ADMIN_PASSWORD` كمتغيري بيئة سريين قبل أول تشغيل. إذا كان الحساب موجوداً، يتحقق النظام من كلمة مروره قبل إسناد دور المدير. لا توجد كلمة مرور افتراضية داخل المشروع.
 - يمكن تعيين `Jwt__Issuer` و`Jwt__Audience` حسب بيئتك.
 - نقاط الهوية: `POST /api/auth/register` و`POST /api/auth/login`، ونقطة الحساب المحمي `GET /api/account/me`.
 - التسجيل العام ينشئ مستخدماً بدور `User` فقط؛ إنشاء مدير النظام وتعيين الأدوار الإدارية يجب أن يتم عبر إجراء تهيئة آمن خارج التسجيل العام.
 - مدة رمز الوصول 30 دقيقة. يجب استخدام HTTPS في جميع البيئات المنشورة.
-- يلزم إنشاء/تطبيق EF Core migrations قبل تشغيل الهوية على قاعدة بيانات جديدة. أُضيف `AutoProDbContextFactory` لتسهيل توليدها دون تشغيل API.
+- أُضيف `AutoProDbContextFactory` وGitHub Actions لتوليد EF Core migrations والتحقق منها تلقائياً عند تغييرات البنية.
 - لتوليد أول migration محلياً بعد تثبيت أداة `dotnet-ef` بالإصدار 10: عيّن `ConnectionStrings__AutoPro` ثم نفّذ `dotnet ef migrations add InitialIdentity --project src/AutoPro.Infrastructure --startup-project src/AutoPro.Api --output-dir Persistence/Migrations`، وبعد مراجعة الملفات نفّذ `dotnet ef database update --project src/AutoPro.Infrastructure --startup-project src/AutoPro.Api`.
 
 ## سير العمل
