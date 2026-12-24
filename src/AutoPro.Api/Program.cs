@@ -70,6 +70,63 @@ builder.Services.AddAuthorization();
 
 var app = builder.Build();
 
+
+await using (var startupScope = app.Services.CreateAsyncScope())
+{
+    var db = startupScope.ServiceProvider.GetRequiredService<AutoProDbContext>();
+    if (builder.Configuration.GetValue("Database:ApplyMigrationsOnStartup", true))
+        await db.Database.MigrateAsync();
+
+    var roleManager = startupScope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+    foreach (var roleName in new[] { "Admin", "Manager", "User" })
+    {
+        if (!await roleManager.RoleExistsAsync(roleName))
+        {
+            var roleResult = await roleManager.CreateAsync(new IdentityRole<Guid>(roleName));
+            if (!roleResult.Succeeded)
+                throw new InvalidOperationException($"Unable to initialize role '{roleName}'.");
+        }
+    }
+
+    var bootstrapEmail = Environment.GetEnvironmentVariable("BOOTSTRAP_ADMIN_EMAIL")
+        ?? builder.Configuration["BootstrapAdmin:Email"];
+    var bootstrapPassword = Environment.GetEnvironmentVariable("BOOTSTRAP_ADMIN_PASSWORD")
+        ?? builder.Configuration["BootstrapAdmin:Password"];
+
+    if (string.IsNullOrWhiteSpace(bootstrapEmail) != string.IsNullOrWhiteSpace(bootstrapPassword))
+        throw new InvalidOperationException("Both BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD must be configured together.");
+
+    if (!string.IsNullOrWhiteSpace(bootstrapEmail) && !string.IsNullOrWhiteSpace(bootstrapPassword))
+    {
+        var userManager = startupScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var admin = await userManager.FindByEmailAsync(bootstrapEmail.Trim());
+        if (admin is null)
+        {
+            admin = new ApplicationUser
+            {
+                Id = Guid.NewGuid(),
+                UserName = bootstrapEmail.Trim(),
+                Email = bootstrapEmail.Trim(),
+                DisplayName = "مدير النظام",
+                IsActive = true,
+                CreatedAtUtc = DateTime.UtcNow,
+                EmailConfirmed = true
+            };
+            var createResult = await userManager.CreateAsync(admin, bootstrapPassword);
+            if (!createResult.Succeeded)
+                throw new InvalidOperationException("Bootstrap administrator creation failed: " +
+                    string.Join("; ", createResult.Errors.Select(error => error.Description)));
+        }
+
+        if (!await userManager.IsInRoleAsync(admin, "Admin"))
+        {
+            var roleResult = await userManager.AddToRoleAsync(admin, "Admin");
+            if (!roleResult.Succeeded)
+                throw new InvalidOperationException("Unable to assign the Admin role to the bootstrap account.");
+        }
+    }
+}
+
 app.UseExceptionHandler();
 app.UseHttpsRedirection();
 app.UseAuthentication();
