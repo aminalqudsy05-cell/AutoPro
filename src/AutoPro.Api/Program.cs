@@ -780,6 +780,8 @@ lifecycle.MapPost("/reservations/{id:guid}/complete-sale", async (Guid id, Reser
         return Results.Conflict(new { message = "السيارة لم تعد محجوزة لهذه العملية." });
     if (reservation.Status != ReservationStatus.Confirmed || reservation.ExpiresAtUtc <= DateTime.UtcNow)
         return Results.Conflict(new { message = "يجب تأكيد الحجز وأن يكون سارياً قبل إتمام البيع." });
+    if (reservation.DepositAmount > request.Amount)
+        return Results.BadRequest(new { message = "العربون لا يمكن أن يتجاوز سعر البيع." });
     try
     {
         var sale = new Sale(vehicle.Id, request.Amount, reservation.CustomerId, request.Notes);
@@ -789,10 +791,15 @@ lifecycle.MapPost("/reservations/{id:guid}/complete-sale", async (Guid id, Reser
         var invoice = new Invoice(sale.Id, sale.Amount, $"INV-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid():N}"[..25]);
         db.Sales.Add(sale);
         db.Invoices.Add(invoice);
-        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "CompleteSale", "VehicleReservation", id.ToString(), invoice.Number));
+        if (reservation.DepositAmount > 0)
+        {
+            invoice.RegisterPayment(reservation.DepositAmount);
+            db.Payments.Add(new Payment(invoice.Id, reservation.DepositAmount, "ReservationDeposit", reservation.Id.ToString()));
+        }
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "CompleteSale", "VehicleReservation", id.ToString(), $"{invoice.Number}; deposit {reservation.DepositAmount}"));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return Results.Ok(new { reservationId = reservation.Id, reservation.Status, saleId = sale.Id, invoiceId = invoice.Id, invoice.Number, invoice.TotalAmount });
+        return Results.Ok(new { reservationId = reservation.Id, reservation.Status, saleId = sale.Id, invoiceId = invoice.Id, invoice.Number, invoice.TotalAmount, invoice.PaidAmount, balance = invoice.TotalAmount - invoice.PaidAmount });
     }
     catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
     catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
