@@ -1,0 +1,19 @@
+# .NET
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+# Secrets and local configuration
+appsettings.Development.json
+.env
+*.pfx
+*.p12
+# IDE
+.idea/
+.vscode/
+# Build output
+artifacts/
+TestResults/
