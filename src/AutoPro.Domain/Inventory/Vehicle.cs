@@ -83,12 +83,19 @@ public sealed class Vehicle
         if (color?.Length > 60) throw new ArgumentException("Color cannot exceed 60 characters.", nameof(color));
         if (notes?.Length > 2000) throw new ArgumentException("Notes cannot exceed 2000 characters.", nameof(notes));
 
+        var normalizedPurchasePrice = decimal.Round(purchasePrice, 2, MidpointRounding.AwayFromZero);
+        var normalizedAskingPrice = decimal.Round(askingPrice, 2, MidpointRounding.AwayFromZero);
+        if (purchasePrice > 0 && normalizedPurchasePrice <= 0)
+            throw new ArgumentOutOfRangeException(nameof(purchasePrice), "Purchase price must be at least 0.01.");
+        if (askingPrice > 0 && normalizedAskingPrice <= 0)
+            throw new ArgumentOutOfRangeException(nameof(askingPrice), "Asking price must be at least 0.01.");
+
         Make = make.Trim();
         Model = model.Trim();
         ModelYear = modelYear;
         Condition = condition;
-        PurchasePrice = decimal.Round(purchasePrice, 2, MidpointRounding.AwayFromZero);
-        AskingPrice = decimal.Round(askingPrice, 2, MidpointRounding.AwayFromZero);
+        PurchasePrice = normalizedPurchasePrice;
+        AskingPrice = normalizedAskingPrice;
         Vin = normalizedVin;
         PlateNumber = string.IsNullOrWhiteSpace(plateNumber) ? null : plateNumber.Trim();
         Color = string.IsNullOrWhiteSpace(color) ? null : color.Trim();
@@ -99,9 +106,10 @@ public sealed class Vehicle
 
     public void RecordPurchasePrice(decimal purchasePrice)
     {
-        if (purchasePrice <= 0) throw new ArgumentOutOfRangeException(nameof(purchasePrice));
+        var normalizedPrice = decimal.Round(purchasePrice, 2, MidpointRounding.AwayFromZero);
+        if (normalizedPrice <= 0) throw new ArgumentOutOfRangeException(nameof(purchasePrice), "Purchase price must be at least 0.01.");
         if (Status != VehicleStatus.Available) throw new InvalidOperationException("Only available vehicles can have a new purchase recorded.");
-        PurchasePrice = decimal.Round(purchasePrice, 2, MidpointRounding.AwayFromZero);
+        PurchasePrice = normalizedPrice;
         UpdatedAtUtc = DateTime.UtcNow;
     }
 
