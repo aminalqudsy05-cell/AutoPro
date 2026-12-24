@@ -872,7 +872,7 @@ lifecycle.MapPost("/returns/{id:guid}/approve", async (Guid id, ResolutionReques
         db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Approve", "VehicleReturn", id.ToString(), $"Refund {vehicleReturn.RefundAmount}; {request.Notes}"));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return Results.Ok(new { vehicleReturn.Id, vehicleReturn.Status, vehicleReturn.ResolvedAtUtc, vehicle.Status });
+        return Results.Ok(new { vehicleReturn.Id, vehicleReturn.Status, vehicleReturn.ResolvedAtUtc, vehicleStatus = vehicle.Status });
     }
     catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
     catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
