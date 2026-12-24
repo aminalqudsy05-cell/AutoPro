@@ -101,6 +101,24 @@ public sealed class CommerceEntityTests
     }
 
     [Fact]
+    public void Invoice_RejectsPaymentsThatRoundToZeroWithoutChangingState()
+    {
+        var invoice = new Invoice(Guid.NewGuid(), 100m, "INV-SUBCENT-01");
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => invoice.RegisterPayment(0.004m));
+        Assert.Equal(0m, invoice.PaidAmount);
+        Assert.Equal(InvoiceStatus.Issued, invoice.Status);
+    }
+
+    [Fact]
+    public void PurchaseAndSale_RejectAmountsBelowTheSmallestCurrencyUnit()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Purchase(Guid.NewGuid(), Guid.NewGuid(), 0.004m));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Sale(Guid.NewGuid(), 0.004m));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Payment(Guid.NewGuid(), 0.004m, "Cash"));
+    }
+
+    [Fact]
     public void Customer_RequiresName()
     {
         Assert.Throws<ArgumentException>(() => new Customer(" "));
