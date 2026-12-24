@@ -1,0 +1,14 @@
+<Application x:Class="AutoPro.Desktop.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             StartupUri="MainWindow.xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <Color x:Key="BrandColor">#176B5B</Color>
+            <SolidColorBrush x:Key="BrandBrush" Color="{StaticResource BrandColor}" />
+            <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#F4F6F8" />
+            <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="PrimaryTextBrush" Color="#17212B" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>
