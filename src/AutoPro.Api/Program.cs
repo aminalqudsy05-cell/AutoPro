@@ -6,6 +6,7 @@ using AutoPro.Infrastructure.Identity;
 using AutoPro.Domain.Inventory;
 using AutoPro.Domain.Common;
 using AutoPro.Domain.Commerce;
+using AutoPro.Domain.Accounting;
 using System.Data;
 using AutoPro.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -92,6 +93,19 @@ await using (var startupScope = app.Services.CreateAsyncScope())
             if (!roleResult.Succeeded)
                 throw new InvalidOperationException($"Unable to initialize role '{roleName}'.");
         }
+    }
+
+    if (!await db.LedgerAccounts.AnyAsync())
+    {
+        db.LedgerAccounts.AddRange(
+            new LedgerAccount("1000", "الصندوق", LedgerAccountType.Asset),
+            new LedgerAccount("1100", "العملاء / الذمم المدينة", LedgerAccountType.Asset),
+            new LedgerAccount("1200", "مخزون السيارات", LedgerAccountType.Asset),
+            new LedgerAccount("2000", "الموردون / الذمم الدائنة", LedgerAccountType.Liability),
+            new LedgerAccount("3000", "رأس المال", LedgerAccountType.Equity),
+            new LedgerAccount("4000", "إيرادات المبيعات", LedgerAccountType.Revenue),
+            new LedgerAccount("5000", "تكلفة المبيعات والمصروفات", LedgerAccountType.Expense));
+        await db.SaveChangesAsync();
     }
 
     var bootstrapEmail = Environment.GetEnvironmentVariable("BOOTSTRAP_ADMIN_EMAIL")
@@ -900,6 +914,156 @@ lifecycle.MapPost("/returns/{id:guid}/reject", async (Guid id, ResolutionRequest
     catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
 }).RequireAuthorization("InventoryWrite");
 
+var accounting = app.MapGroup("/api").WithTags("Accounting and ledger").RequireAuthorization();
+
+accounting.MapGet("/accounts", async (AutoProDbContext db, CancellationToken ct) =>
+    Results.Ok(await db.LedgerAccounts.AsNoTracking().OrderBy(x => x.Code)
+        .Select(x => new { x.Id, x.Code, x.Name, x.Type, x.IsActive }).ToListAsync(ct)));
+
+accounting.MapPost("/accounts", async (LedgerAccountWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    try
+    {
+        var account = new LedgerAccount(request.Code, request.Name, request.Type);
+        db.LedgerAccounts.Add(account);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Create", "LedgerAccount", account.Id.ToString(), account.Code));
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/accounts/{account.Id}", new { account.Id, account.Code, account.Name, account.Type, account.IsActive });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+    catch (DbUpdateException) { return Results.Conflict(new { message = "رمز الحساب مستخدم مسبقاً." }); }
+}).RequireAuthorization("InventoryWrite");
+
+accounting.MapPost("/accounts/{id:guid}/deactivate", async (Guid id, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    var account = await db.LedgerAccounts.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (account is null) return Results.NotFound();
+    if (await db.Cashboxes.AnyAsync(x => x.LedgerAccountId == id && x.IsActive, ct))
+        return Results.Conflict(new { message = "لا يمكن إيقاف حساب مرتبط بصندوق نشط." });
+    account.Deactivate();
+    db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Deactivate", "LedgerAccount", id.ToString()));
+    await db.SaveChangesAsync(ct);
+    return Results.Ok(new { account.Id, account.IsActive });
+}).RequireAuthorization("InventoryWrite");
+
+accounting.MapGet("/cashboxes", async (AutoProDbContext db, CancellationToken ct) =>
+    Results.Ok(await db.Cashboxes.AsNoTracking().OrderBy(x => x.Name)
+        .Select(x => new { x.Id, x.Name, x.LedgerAccountId, x.CurrencyCode, x.IsActive }).ToListAsync(ct)));
+
+accounting.MapPost("/cashboxes", async (CashboxWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    var account = await db.LedgerAccounts.FirstOrDefaultAsync(x => x.Id == request.LedgerAccountId && x.IsActive, ct);
+    if (account is null || account.Type != LedgerAccountType.Asset)
+        return Results.BadRequest(new { message = "اختر حساب أصول نشطاً للصندوق." });
+    try
+    {
+        var cashbox = new Cashbox(request.Name, request.LedgerAccountId, request.CurrencyCode ?? "YER");
+        db.Cashboxes.Add(cashbox);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Create", "Cashbox", cashbox.Id.ToString()));
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/cashboxes/{cashbox.Id}", new { cashbox.Id, cashbox.Name, cashbox.LedgerAccountId, cashbox.CurrencyCode });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+    catch (DbUpdateException) { return Results.Conflict(new { message = "هذا الحساب مرتبط بصندوق آخر." }); }
+}).RequireAuthorization("InventoryWrite");
+
+accounting.MapGet("/cashboxes/{id:guid}/balance", async (Guid id, AutoProDbContext db, CancellationToken ct) =>
+{
+    var cashbox = await db.Cashboxes.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (cashbox is null) return Results.NotFound();
+    var balance = await (from line in db.JournalEntryLines.AsNoTracking()
+                         join entry in db.JournalEntries.AsNoTracking() on line.JournalEntryId equals entry.Id
+                         where line.LedgerAccountId == cashbox.LedgerAccountId && entry.Status == JournalEntryStatus.Posted
+                         select line.Debit - line.Credit).SumAsync(ct);
+    return Results.Ok(new { cashbox.Id, cashbox.Name, cashbox.CurrencyCode, balance });
+});
+
+accounting.MapGet("/journal-entries", async (AutoProDbContext db, CancellationToken ct) =>
+    Results.Ok(await db.JournalEntries.AsNoTracking().OrderByDescending(x => x.EntryDateUtc)
+        .Select(x => new { x.Id, x.Number, x.Description, x.EntryDateUtc, x.Status, debitTotal = x.Lines.Sum(line => line.Debit), creditTotal = x.Lines.Sum(line => line.Credit) }).ToListAsync(ct)));
+
+accounting.MapPost("/journal-entries", async (JournalEntryWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    if (request.Lines is null || request.Lines.Count < 2)
+        return Results.BadRequest(new { message = "القيد المحاسبي يحتاج إلى سطرين على الأقل." });
+    var accountIds = request.Lines.Select(x => x.LedgerAccountId).Distinct().ToList();
+    var activeAccounts = await db.LedgerAccounts.Where(x => accountIds.Contains(x.Id) && x.IsActive).Select(x => x.Id).ToListAsync(ct);
+    if (activeAccounts.Count != accountIds.Count)
+        return Results.BadRequest(new { message = "يوجد حساب غير موجود أو غير نشط في القيد." });
+    try
+    {
+        var entry = new JournalEntry(request.Number, request.Description, request.EntryDateUtc);
+        foreach (var line in request.Lines) entry.AddLine(line.LedgerAccountId, line.Debit, line.Credit, line.Memo);
+        entry.Post();
+        db.JournalEntries.Add(entry);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Post", "JournalEntry", entry.Id.ToString(), entry.Number));
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/journal-entries/{entry.Id}", new { entry.Id, entry.Number, entry.Status, debitTotal = entry.Lines.Sum(x => x.Debit), creditTotal = entry.Lines.Sum(x => x.Credit) });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+    catch (DbUpdateException) { return Results.Conflict(new { message = "رقم القيد مستخدم مسبقاً أو تعذر حفظ القيد." }); }
+}).RequireAuthorization("InventoryWrite");
+
+accounting.MapGet("/installment-plans", async (AutoProDbContext db, CancellationToken ct) =>
+    Results.Ok(await db.InstallmentPlans.AsNoTracking().Include(x => x.Installments)
+        .OrderByDescending(x => x.CreatedAtUtc)
+        .Select(x => new { x.Id, x.InvoiceId, x.TotalAmount, x.Status, paidAmount = x.Installments.Sum(i => i.PaidAmount),
+            balance = x.TotalAmount - x.Installments.Sum(i => i.PaidAmount),
+            installments = x.Installments.OrderBy(i => i.Sequence).Select(i => new { i.Id, i.Sequence, i.DueAtUtc, i.Amount, i.PaidAmount, i.Status }) }).ToListAsync(ct)));
+
+accounting.MapPost("/invoices/{id:guid}/installment-plans", async (Guid id, InstallmentPlanWriteRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    var invoice = await db.Invoices.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (invoice is null) return Results.NotFound();
+    if (await db.InstallmentPlans.AnyAsync(x => x.InvoiceId == id, ct))
+        return Results.Conflict(new { message = "تم إنشاء خطة أقساط لهذه الفاتورة مسبقاً." });
+    var balance = invoice.TotalAmount - invoice.PaidAmount;
+    if (balance <= 0) return Results.Conflict(new { message = "الفاتورة لا تحتوي على رصيد مستحق للتقسيط." });
+    try
+    {
+        var plan = new InstallmentPlan(invoice.Id, balance, request.InstallmentCount, request.FirstDueAtUtc);
+        db.InstallmentPlans.Add(plan);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "Create", "InstallmentPlan", plan.Id.ToString()));
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/installment-plans/{plan.Id}", new { plan.Id, plan.InvoiceId, plan.TotalAmount, plan.Status, installments = plan.Installments.Select(x => new { x.Sequence, x.DueAtUtc, x.Amount }) });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+accounting.MapPost("/installment-plans/{id:guid}/payments", async (Guid id, InstallmentPaymentRequest request, AutoProDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+{
+    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+    var plan = await db.InstallmentPlans.Include(x => x.Installments).FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (plan is null) return Results.NotFound();
+    var invoice = await db.Invoices.FirstOrDefaultAsync(x => x.Id == plan.InvoiceId, ct);
+    if (invoice is null) return Results.Conflict(new { message = "الفاتورة المرتبطة بخطة الأقساط غير موجودة." });
+    try
+    {
+        plan.RegisterPayment(request.Amount);
+        invoice.RegisterPayment(request.Amount);
+        var payment = new Payment(invoice.Id, request.Amount, string.IsNullOrWhiteSpace(request.Method) ? "Installment" : request.Method, plan.Id.ToString());
+        db.Payments.Add(payment);
+        db.AuditEntries.Add(new AuditEntry(principal.Identity?.Name ?? "unknown", "InstallmentPayment", "InstallmentPlan", plan.Id.ToString(), payment.Amount.ToString(CultureInfo.InvariantCulture)));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Results.Ok(new { plan.Id, plan.Status, paidAmount = plan.PaidAmount, balance = plan.Balance, invoice.PaidAmount, invoiceBalance = invoice.TotalAmount - invoice.PaidAmount });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+    catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+}).RequireAuthorization("InventoryWrite");
+
+accounting.MapGet("/customers/{id:guid}/debt", async (Guid id, AutoProDbContext db, CancellationToken ct) =>
+{
+    var customer = await db.Customers.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (customer is null) return Results.NotFound();
+    var invoices = await (from sale in db.Sales.AsNoTracking()
+                          join invoice in db.Invoices.AsNoTracking() on sale.Id equals invoice.SaleId
+                          where sale.CustomerId == id
+                          select new { invoice.Id, invoice.Number, invoice.TotalAmount, invoice.PaidAmount, balance = invoice.TotalAmount - invoice.PaidAmount, invoice.Status }).ToListAsync(ct);
+    return Results.Ok(new { customer.Id, customer.Name, totalDebt = invoices.Sum(x => x.balance), invoices });
+});
+
 static bool IsSupportedImageSignature(byte[] header, int length, string contentType)
 {
     if (contentType == "image/jpeg")
@@ -968,3 +1132,10 @@ public sealed record ReservationCompleteSaleRequest(decimal Amount, string? Note
 public sealed record ContractWriteRequest(Guid SaleId, string Number, string Terms);
 public sealed record ReturnWriteRequest(Guid SaleId, decimal RefundAmount, string Reason);
 public sealed record ResolutionRequest(string? Notes);
+
+public sealed record LedgerAccountWriteRequest(string Code, string Name, LedgerAccountType Type);
+public sealed record CashboxWriteRequest(string Name, Guid LedgerAccountId, string? CurrencyCode);
+public sealed record JournalEntryLineWriteRequest(Guid LedgerAccountId, decimal Debit, decimal Credit, string? Memo);
+public sealed record JournalEntryWriteRequest(string Number, string Description, DateTime EntryDateUtc, List<JournalEntryLineWriteRequest> Lines);
+public sealed record InstallmentPlanWriteRequest(int InstallmentCount, DateTime FirstDueAtUtc);
+public sealed record InstallmentPaymentRequest(decimal Amount, string? Method);
