@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -36,7 +37,7 @@ public partial class CommerceWindow : Window
             SuppliersGrid.ItemsSource = _suppliers;
             var availableVehicles = _vehicles.Where(x => x.Status == 1).ToList();
             PurchaseSupplierBox.ItemsSource = _suppliers;
-            PurchaseVehicleBox.ItemsSource = _vehicles;
+            PurchaseVehicleBox.ItemsSource = availableVehicles;
             SaleVehicleBox.ItemsSource = availableVehicles;
             SaleCustomerBox.ItemsSource = _customers;
             await RefreshDocumentsAsync();
